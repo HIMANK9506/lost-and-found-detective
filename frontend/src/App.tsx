@@ -358,6 +358,9 @@ export function App() {
                   : "pill pill-warning"
               }
             >
+              {health?.gemini_configured && (
+                <span className="live-dot" aria-hidden="true" />
+              )}
               {health?.gemini_configured
                 ? "Gemini Connected"
                 : "Gemini Key Pending"}
@@ -390,6 +393,7 @@ export function App() {
                 id="panel-report"
                 role="tabpanel"
                 aria-labelledby="tab-report"
+                className="panel-animate"
               >
                 <IntakeForm onItemCreated={handleItemCreated} />
               </div>
@@ -400,6 +404,7 @@ export function App() {
                 id="panel-matches"
                 role="tabpanel"
                 aria-labelledby="tab-matches"
+                className="panel-animate"
               >
                 <MatchesBoard
                   matches={matches}
@@ -416,6 +421,7 @@ export function App() {
                 id="panel-catalog"
                 role="tabpanel"
                 aria-labelledby="tab-catalog"
+                className="panel-animate"
               >
                 <ItemsCatalog
                   items={items}
@@ -433,6 +439,7 @@ export function App() {
                 id="panel-recovery"
                 role="tabpanel"
                 aria-labelledby="tab-recovery"
+                className="panel-animate"
               >
                 <RecoveryPanel
                   confirmedVerifications={confirmedVerifications}

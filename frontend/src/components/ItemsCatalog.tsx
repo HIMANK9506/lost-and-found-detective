@@ -174,7 +174,7 @@ export function ItemsCatalog({
             <p className="field-hint">No items match the current filter.</p>
           ) : (
             <ul className="directory-grid">
-              {filtered.map((item) => {
+              {filtered.map((item, idx) => {
                 const isPrivatePhoto =
                   !item.image_url &&
                   item.report_type === "found" &&
@@ -182,7 +182,11 @@ export function ItemsCatalog({
                   item.status !== "recovered";
 
                 return (
-                  <li key={item.id} className="dir-card">
+                  <li
+                    key={item.id}
+                    className="dir-card"
+                    style={{ animationDelay: `${Math.min(idx, 6) * 45}ms` }}
+                  >
                     {(item.image_url || isPrivatePhoto) && (
                       <div className="dir-card-media">
                         {item.image_url ? (

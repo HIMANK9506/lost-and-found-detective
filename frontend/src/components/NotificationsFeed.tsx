@@ -22,6 +22,7 @@ export function NotificationsFeed({
           className={sseConnected ? "pill pill-success" : "pill"}
           aria-live="polite"
         >
+          {sseConnected && <span className="live-dot" aria-hidden="true" />}
           {sseConnected ? "SSE Live" : "Polling/Ready"}
         </span>
       </div>

@@ -240,9 +240,40 @@ pre,
   overflow: hidden;
   border-bottom: 1px solid var(--border);
   padding: 2.5rem 0;
-  background:
-    radial-gradient(circle at 85% 20%, color-mix(in oklch, var(--accent-text) 9%, transparent), transparent 45%),
-    var(--background);
+  background-color: var(--background);
+}
+
+.hero-section::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(color-mix(in oklch, var(--foreground) 10%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent 85%);
+  pointer-events: none;
+}
+
+.hero-section::after {
+  content: "";
+  position: absolute;
+  top: -30%;
+  right: -8%;
+  width: 34rem;
+  height: 34rem;
+  border-radius: 999px;
+  background: radial-gradient(
+    circle,
+    color-mix(in oklch, var(--accent-text) 16%, transparent) 0%,
+    transparent 68%
+  );
+  pointer-events: none;
+  animation: floatGlow 9s ease-in-out infinite alternate;
+}
+
+.hero-section > .container {
+  position: relative;
+  z-index: 1;
 }
 
 @media (min-width: 768px) {
@@ -256,6 +287,14 @@ pre,
   grid-template-columns: 1fr;
   gap: 2rem;
   align-items: center;
+}
+
+.hero-grid > div:first-child {
+  animation: fadeSlideUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hero-grid > .hero-panel {
+  animation: fadeSlideUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
 }
 
 @media (min-width: 900px) {
@@ -564,11 +603,14 @@ pre,
   border-radius: var(--radius);
   background: var(--card);
   padding: 1rem;
-  transition: border-color 0.15s ease, transform 0.15s ease;
+  transition: border-color 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+  animation: fadeSlideUp 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .dir-card:hover {
   border-color: color-mix(in oklch, var(--foreground) 28%, transparent);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px oklch(0 0 0 / 7%);
 }
 
 .dir-card-media {
@@ -588,6 +630,11 @@ pre,
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dir-card:hover .dir-card-media img {
+  transform: scale(1.03);
 }
 
 .media-badge {
@@ -726,7 +773,13 @@ pre,
   font-size: 0.86rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.btn:active:not(:disabled),
+.chip-btn:active,
+.tab-button:active {
+  transform: scale(0.97);
 }
 
 .btn-sm {
@@ -818,6 +871,25 @@ pre,
   border-radius: var(--radius);
   padding: 1rem;
   background: var(--card);
+  transition: border-color 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: fadeSlideUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.subcard:hover {
+  border-color: color-mix(in oklch, var(--foreground) 22%, transparent);
+}
+
+.panel-animate {
+  animation: fadeSlideUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  display: inline-block;
+  animation: pulseDot 2s ease-in-out infinite;
 }
 
 .subcard-header {
@@ -849,6 +921,7 @@ pre,
   height: 100%;
   background: var(--primary);
   border-radius: 999px;
+  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .preview-img {
@@ -886,6 +959,7 @@ pre,
   justify-content: center;
   padding: 1rem;
   z-index: 50;
+  animation: fadeIn 0.18s ease-out both;
 }
 
 .modal-panel {
@@ -898,6 +972,54 @@ pre,
   border-radius: var(--radius);
   padding: 1.5rem;
   border: 1px solid var(--border);
+  animation: modalEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes modalEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes floatGlow {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(-24px, 18px, 0) scale(1.08);
+  }
+}
+
+@keyframes pulseDot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.75);
+  }
 }
 
 /* Footer */
@@ -935,5 +1057,6 @@ pre,
   *::after {
     scroll-behavior: auto !important;
     transition: none !important;
+    animation: none !important;
   }
 }
