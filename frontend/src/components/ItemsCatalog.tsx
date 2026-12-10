@@ -76,12 +76,20 @@ export function ItemsCatalog({
             <li key={item.id} className="subcard">
               <div className="subcard-header">
                 <div style={{ display: "flex", gap: "0.9rem", alignItems: "center" }}>
-                  {item.image_url && (
+                  {item.image_url ? (
                     <img
                       src={item.image_url}
                       alt={item.title}
                       className="item-thumb"
                     />
+                  ) : (
+                    item.report_type === "found" &&
+                    item.status !== "confirmed" &&
+                    item.status !== "recovered" && (
+                      <span className="tag">
+                        Photo private until ownership verified
+                      </span>
+                    )
                   )}
                   <div>
                     <strong>{item.title}</strong>

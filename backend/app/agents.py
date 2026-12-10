@@ -1,4 +1,3 @@
-import base64
 import json
 import logging
 import re
@@ -48,15 +47,20 @@ class GeminiAgents:
         if not self.client:
             return None
         try:
-            parts: list[dict[str, str]] = [{"type": "text", "text": prompt}]
+            from google.genai import types
+
+            contents: list[Any] = [prompt]
             if image:
-                parts.append({"type": "image", "data": base64.b64encode(image[0]).decode("ascii"), "mime_type": image[1]})
-            response = self.client.interactions.create(
+                contents.append(types.Part.from_bytes(data=image[0], mime_type=image[1]))
+            response = self.client.models.generate_content(
                 model=settings.gemini_model,
-                input=parts,
-                response_format={"type": "text", "mime_type": "application/json", "schema": model.model_json_schema()},
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=model,
+                ),
             )
-            return model.model_validate_json(response.output_text or "{}")
+            return model.model_validate_json(response.text or "{}")
         except Exception:
             # The deterministic path keeps the app usable during model/API outages.
             logger.warning("Gemini request failed; using deterministic fallback")

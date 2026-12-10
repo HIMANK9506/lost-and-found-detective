@@ -116,3 +116,25 @@ def test_found_image_is_private_until_verification(tmp_path, monkeypatch):
     assert response.json()["item"]["image_url"] is None
     image_response = client.get(f"/api/v1/items/{response.json()['item']['id']}/image")
     assert image_response.status_code == 404
+
+
+def test_gemini_agents_uses_models_generate_content():
+    from types import SimpleNamespace
+    from app.agents import GeminiAgents
+
+    calls = []
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(
+                text='{"category":"electronics","color_palette":["black"],"brand":"Sony","distinguishing_marks":["blue lanyard"],"ocr_text":[],"normalized_summary":"Black Sony headphones","hidden_details":["sticker inside earcup"]}'
+            )
+
+    agent = GeminiAgents()
+    agent.client = SimpleNamespace(models=FakeModels())
+    extracted = agent.extract("Sony Headphones", "Black wireless headphones", (b"fakeimg", "image/jpeg"))
+    assert extracted.brand == "Sony"
+    assert extracted.hidden_details == ["sticker inside earcup"]
+    assert len(calls) == 1
+    assert len(calls[0]["contents"]) == 2

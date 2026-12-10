@@ -41,10 +41,11 @@ cd backend && pytest
 
 ## Deploy to Google Cloud Run (via Cloud Shell)
 ```bash
+# Recommended: durable Cloud Firestore persistence + Gemini 3.8 Flash
 gcloud run deploy lost-and-found-detective \
   --source . \
   --region us-central1 \
   --allow-unauthenticated \
-  --set-env-vars "GEMINI_API_KEY=YOUR_KEY,DB_BACKEND=sqlite"
+  --set-env-vars "GEMINI_API_KEY=YOUR_KEY,DB_BACKEND=firestore,GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID"
 ```
-*(Set `DB_BACKEND=firestore` and `GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID` to enable Cloud Firestore persistence.)*
+*(For zero-setup local/ephemeral testing on Cloud Run without Firestore, use `DB_BACKEND=sqlite`.)*
