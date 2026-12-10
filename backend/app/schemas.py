@@ -1,6 +1,8 @@
 from datetime import datetime
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .security import sanitize_text
 
 ReportType = Literal["lost", "found"]
 ItemStatus = Literal["open", "matched", "verifying", "confirmed", "recovered"]
@@ -80,11 +82,21 @@ class VerificationStart(BaseModel):
     claimant_name: str = Field(min_length=1, max_length=100)
     claimant_contact: str = Field(min_length=3, max_length=200)
 
+    @field_validator("claimant_name", "claimant_contact", mode="before")
+    @classmethod
+    def _clean_fields(cls, value: str) -> str:
+        return sanitize_text(value) if isinstance(value, str) else value
+
 
 class Answer(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     question_id: str = Field(min_length=1, max_length=30)
     answer: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("answer", mode="before")
+    @classmethod
+    def _clean_answer(cls, value: str) -> str:
+        return sanitize_text(value) if isinstance(value, str) else value
 
 
 class VerificationSubmit(BaseModel):
@@ -95,6 +107,11 @@ class VerificationSubmit(BaseModel):
 class DeliverCodeRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     claimant_contact: str = Field(min_length=3, max_length=200)
+
+    @field_validator("claimant_contact", mode="before")
+    @classmethod
+    def _clean_contact(cls, value: str) -> str:
+        return sanitize_text(value) if isinstance(value, str) else value
 
 
 class DeliverCodeResponse(BaseModel):
@@ -118,6 +135,11 @@ class MatchDismissRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     reason: str | None = Field(default=None, max_length=240)
 
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _clean_reason(cls, value: str | None) -> str | None:
+        return sanitize_text(value) if isinstance(value, str) else value
+
 
 class RecoveryCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
@@ -126,6 +148,11 @@ class RecoveryCreate(BaseModel):
     pickup_location: str = Field(min_length=3, max_length=240)
     pickup_time: datetime
     notes: str | None = Field(default=None, max_length=500)
+
+    @field_validator("pickup_location", "notes", mode="before")
+    @classmethod
+    def _clean_recovery_text(cls, value: str | None) -> str | None:
+        return sanitize_text(value) if isinstance(value, str) else value
 
 
 class RecoveryComplete(BaseModel):

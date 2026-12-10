@@ -48,6 +48,7 @@ from .security import (
     read_safe_image,
     redact_private_text,
     sanitize_public_description,
+    sanitize_text,
     seal_handoff_code,
     unseal_handoff_code,
     verify_handoff_code,
@@ -73,6 +74,10 @@ async def security_headers(request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+    )
     return response
 
 
@@ -290,6 +295,7 @@ async def request_validation_error(_, exc: RequestValidationError):
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
     return {
         "status": "ok",
@@ -315,7 +321,7 @@ async def create_item(
 ):
     rate_limiter.check("gemini_intake", client_ip(request), settings.gemini_route_limit_per_window, settings.rate_limit_window_seconds)
     title, description, location_text, reporter_name, reporter_contact = [
-        v.strip() for v in (title, description, location_text, reporter_name, reporter_contact)
+        sanitize_text(v) for v in (title, description, location_text, reporter_name, reporter_contact)
     ]
     if report_type not in ("lost", "found"):
         raise _error("VALIDATION_ERROR", "report_type must be 'lost' or 'found'.", 422)

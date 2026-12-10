@@ -17,6 +17,19 @@ ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
 MAX_PIXELS = 40_000_000
 FIRESTORE_SAFE_BYTES = 600_000
 STOP_WORDS = {"this", "that", "with", "from", "near", "inside", "under", "item", "found", "lost", "black", "blue"}
+_SCRIPT_STYLE_RE = re.compile(r"<(?:script|style)\b[^>]*>.*?</(?:script|style)>", re.IGNORECASE | re.DOTALL)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def sanitize_text(value: str) -> str:
+    """Strip script/style blocks, HTML tags, and control characters from untrusted text."""
+    if not value:
+        return ""
+    cleaned = _SCRIPT_STYLE_RE.sub(" ", value)
+    cleaned = _HTML_TAG_RE.sub("", cleaned)
+    cleaned = _CTRL_CHARS_RE.sub("", cleaned)
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
 
 
 class SlidingWindowRateLimiter:

@@ -1,9 +1,13 @@
+import hashlib
 import json
 import logging
 import re
+import threading
+import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -29,9 +33,56 @@ class AnswerEvaluation(BaseModel):
     decision: str
 
 
+T = TypeVar("T")
+
+
+class LruCache(Generic[T]):
+    """Thread-safe bounded SHA-256 keyed LRU cache with TTL for deterministic LLM reuse."""
+
+    def __init__(self, max_entries: int = 128, ttl_seconds: float = 300.0) -> None:
+        self._max_entries = max(1, max_entries)
+        self._ttl_seconds = max(1.0, ttl_seconds)
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[str, tuple[float, T]] = OrderedDict()
+
+    @staticmethod
+    def make_key(*parts: bytes | str) -> str:
+        digest = hashlib.sha256()
+        for part in parts:
+            raw = part if isinstance(part, bytes) else part.encode("utf-8")
+            digest.update(len(raw).to_bytes(4, "big") + raw)
+        return digest.hexdigest()
+
+    def get(self, key: str) -> T | None:
+        now = time.monotonic()
+        with self._lock:
+            item = self._entries.get(key)
+            if item is None:
+                return None
+            expires_at, value = item
+            if now >= expires_at:
+                del self._entries[key]
+                return None
+            self._entries.move_to_end(key)
+            return value
+
+    def set(self, key: str, value: T) -> None:
+        expires_at = time.monotonic() + self._ttl_seconds
+        with self._lock:
+            self._entries[key] = (expires_at, value)
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._max_entries:
+                self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
 class GeminiAgents:
     def __init__(self):
         self.client = None
+        self.cache: LruCache[BaseModel] = LruCache(max_entries=128, ttl_seconds=300.0)
         if settings.gemini_api_key:
             try:
                 from google import genai
@@ -49,6 +100,15 @@ class GeminiAgents:
     def _json(self, prompt: str, model: type[BaseModel], image: tuple[bytes, str] | None = None) -> BaseModel | None:
         if not self.client:
             return None
+        cache_key = self.cache.make_key(
+            model.__name__,
+            prompt,
+            image[1] if image else "",
+            image[0] if image else b"",
+        )
+        cached = self.cache.get(cache_key)
+        if isinstance(cached, model):
+            return cached
         from google.genai import types
 
         contents: list[Any] = [prompt]
@@ -65,7 +125,9 @@ class GeminiAgents:
                     contents=contents,
                     config=config,
                 )
-                return model.model_validate_json(response.text or "{}")
+                parsed = model.model_validate_json(response.text or "{}")
+                self.cache.set(cache_key, parsed)
+                return parsed
             except Exception as exc:
                 logger.warning("Gemini request failed for %s (%s): %s", model_name, type(exc).__name__, exc)
         # The deterministic path keeps the app usable during full model/API outages.
