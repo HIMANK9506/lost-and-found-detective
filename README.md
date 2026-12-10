@@ -1,3 +1,12 @@
+---
+title: The Lost & Found Detective
+emoji: 🔍
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 8080
+---
+
 # The Lost & Found Detective
 
 AI-powered Lost & Found platform built for **PromptWars** that matches lost and found items using multimodal images, descriptions, timestamps, and locations, generates non-leading ownership verification questions, emits real-time SSE notifications, and coordinates safe item recovery.
