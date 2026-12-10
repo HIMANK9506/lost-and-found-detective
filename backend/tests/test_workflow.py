@@ -1,0 +1,118 @@
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app import main
+from app.repository import SQLiteRepository
+from app.schemas import PrivateExtraction
+
+
+class OfflineAgents:
+    ready = False
+
+    def extract(self, title, description, image):
+        return PrivateExtraction(
+            category="bag",
+            color_palette=["navy"],
+            brand=None,
+            distinguishing_marks=["stitched initials"],
+            ocr_text=[],
+            normalized_summary=f"navy bag with stitched initials {description[:100]}",
+            hidden_details=["blue stitched initials AB inside the front pocket"],
+        )
+
+
+def test_public_item_hides_contact_and_private_verification_facts(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "repository", SQLiteRepository(str(tmp_path / "db.sqlite")))
+    monkeypatch.setattr(main, "agents", OfflineAgents())
+    client = TestClient(main.app)
+
+    response = client.post("/api/v1/items", data={
+        "report_type": "found", "title": "Navy bag", "description": "Bag found in the library.",
+        "location_text": "Library", "event_timestamp": datetime.now(timezone.utc).isoformat(),
+        "reporter_name": "Finder", "reporter_contact": "private-contact@example.test",
+    })
+    assert response.status_code == 201
+    serialized = response.text
+    assert "private-contact@example.test" not in serialized
+    assert "blue stitched initials AB inside the front pocket" not in serialized
+    assert "stitched initials" not in serialized
+    assert response.json()["item"]["image_url"] is None
+
+
+def test_lost_found_verification_and_recovery_flow(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "repository", SQLiteRepository(str(tmp_path / "db.sqlite")))
+    monkeypatch.setattr(main, "agents", OfflineAgents())
+    client = TestClient(main.app)
+    shared = {
+        "title": "Navy bag with stitched initials",
+        "description": "A navy bag with stitched initials was left near the library desk.",
+        "location_text": "Library desk",
+        "event_timestamp": datetime.now(timezone.utc).isoformat(),
+        "reporter_name": "Reporter",
+        "reporter_contact": "private-contact@example.test",
+    }
+    assert client.post("/api/v1/items", data={**shared, "report_type": "found"}).status_code == 201
+    lost_response = client.post("/api/v1/items", data={**shared, "report_type": "lost"})
+    assert lost_response.status_code == 201
+    matches = lost_response.json()["matches"]
+    assert matches
+    match_id = matches[0]["id"]
+
+    session = client.post("/api/v1/verifications/start", json={
+        "match_id": match_id, "claimant_name": "Owner", "claimant_contact": "owner@example.test",
+    })
+    assert session.status_code == 201
+    assert "blue stitched initials AB" not in session.text
+    answers = [{"question_id": q["id"], "answer": "blue stitched initials AB inside the front pocket"} for q in session.json()["questions"]]
+    result = client.post(f"/api/v1/verifications/{session.json()['verification_id']}/submit", json={"answers": answers})
+    assert result.status_code == 200
+    assert result.json()["status"] == "confirmed"
+    assert "blue stitched initials AB" not in result.text
+
+    recovery = client.post("/api/v1/recoveries", json={
+        "match_id": match_id,
+        "verification_id": session.json()["verification_id"],
+        "pickup_location": "Security desk",
+        "pickup_time": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+    })
+    assert recovery.status_code == 201
+    recovery_id = recovery.json()["id"]
+    invalid_code = "LF-0000" if result.json()["handoff_code"] != "LF-0000" else "LF-9999"
+    wrong_code = client.post(f"/api/v1/recoveries/{recovery_id}/complete", json={"handoff_code": invalid_code})
+    assert wrong_code.status_code == 403
+    completed = client.post(f"/api/v1/recoveries/{recovery_id}/complete", json={"handoff_code": result.json()["handoff_code"]})
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "recovered"
+
+
+def test_validation_errors_use_contract_envelope(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "repository", SQLiteRepository(str(tmp_path / "db.sqlite")))
+    client = TestClient(main.app)
+    response = client.post("/api/v1/verifications/start", json={"unexpected": "field"})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert "detail" not in response.json()
+
+
+def test_found_image_is_private_until_verification(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "repository", SQLiteRepository(str(tmp_path / "db.sqlite")))
+    monkeypatch.setattr(main, "agents", OfflineAgents())
+    client = TestClient(main.app)
+    image_bytes = BytesIO()
+    Image.new("RGB", (2, 2), color="navy").save(image_bytes, format="PNG")
+    response = client.post(
+        "/api/v1/items",
+        data={
+            "report_type": "found", "title": "Navy bag", "description": "Found near the library.",
+            "location_text": "Library", "event_timestamp": datetime.now(timezone.utc).isoformat(),
+            "reporter_name": "Finder", "reporter_contact": "finder@example.test",
+        },
+        files={"image": ("item.png", image_bytes.getvalue(), "image/png")},
+    )
+    assert response.status_code == 201
+    assert response.json()["item"]["image_url"] is None
+    image_response = client.get(f"/api/v1/items/{response.json()['item']['id']}/image")
+    assert image_response.status_code == 404

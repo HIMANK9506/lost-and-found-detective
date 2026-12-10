@@ -1,0 +1,37 @@
+# Dependencies & Virtualenvs
+node_modules/
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build Outputs & Caches
+frontend/dist/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+coverage/
+htmlcov/
+.coverage
+
+# Local Data, Logs & Secrets
+.env
+.env.local
+.env.*.local
+*.db
+*.sqlite
+*.sqlite3
+*.log
+uploads/
+data/
+repo.bundle
+
+# IDE / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

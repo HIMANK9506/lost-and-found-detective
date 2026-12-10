@@ -1,0 +1,50 @@
+# The Lost & Found Detective
+
+AI-powered Lost & Found platform built for **PromptWars** that matches lost and found items using multimodal images, descriptions, timestamps, and locations, generates non-leading ownership verification questions, emits real-time SSE notifications, and coordinates safe item recovery.
+
+## Architecture & Google Services
+* **AI Agents (`gemini-3.8-flash` via `google-genai`):**
+  1. **Intake Agent:** Extracts structured item attributes and private `hidden_details` from photos + descriptions.
+  2. **Autonomous Matcher:** Scores visual/semantic overlap and spatiotemporal proximity between lost and found items.
+  3. **Ownership Verifier Agent:** Generates 2–3 non-leading verification questions from private details and evaluates claimant answers.
+  4. **Recovery Coordinator:** Streams live SSE notifications (`GET /api/v1/events`) and manages safe handoff codes (`open` → `matched` → `verifying` → `confirmed` → `recovered`).
+* **Persistence:** **Google Cloud Firestore** (`DB_BACKEND=firestore`) with zero-config **SQLite** fallback (`DB_BACKEND=sqlite`) for local development and tests.
+* **Deployment:** Multi-stage **Google Cloud Run** container serving FastAPI API + static React/Vite/TypeScript SPA.
+
+## Local Development
+
+### Backend (FastAPI)
+```bash
+cd backend
+python -m venv .venv
+# Windows: .venv\Scripts\activate | Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+cp ../.env.example ../.env  # Set GEMINI_API_KEY
+uvicorn app.main:app --reload --port 8080
+```
+
+### Frontend (React + Vite + TypeScript)
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+### Tests
+```bash
+# Frontend unit + axe-core WCAG accessibility tests
+cd frontend && npm test
+
+# Backend unit + integration tests
+cd backend && pytest
+```
+
+## Deploy to Google Cloud Run (via Cloud Shell)
+```bash
+gcloud run deploy lost-and-found-detective \
+  --source . \
+  --region us-central1 \
+  --allow-unauthenticated \
+  --set-env-vars "GEMINI_API_KEY=YOUR_KEY,DB_BACKEND=sqlite"
+```
+*(Set `DB_BACKEND=firestore` and `GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID` to enable Cloud Firestore persistence.)*
