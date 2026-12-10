@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any, Protocol
@@ -62,7 +63,10 @@ def create_repository() -> Repository:
     if backend == "firestore":
         return FirestoreRepository(settings.google_cloud_project)
     if backend == "sqlite":
-        return SQLiteRepository(settings.sqlite_path)
+        sqlite_path = settings.sqlite_path
+        if os.getenv("VERCEL") and sqlite_path.startswith("./"):
+            sqlite_path = "/tmp/lost_found.db"
+        return SQLiteRepository(sqlite_path)
     raise ValueError("DB_BACKEND must be either 'sqlite' or 'firestore'.")
 
 
