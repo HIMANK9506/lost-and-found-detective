@@ -7,6 +7,8 @@ export type ItemStatus =
   | "confirmed"
   | "recovered";
 
+export type MatchStatus = ItemStatus | "dismissed";
+
 export type VerificationStatus =
   | "pending_answers"
   | "confirmed"
@@ -59,7 +61,7 @@ export interface MatchCandidate {
   visual_score: number;
   spatiotemporal_score: number;
   match_reasons: string[];
-  status: ItemStatus;
+  status: MatchStatus;
   created_at: string;
 }
 
@@ -91,7 +93,14 @@ export interface VerificationResult {
   score: number;
   reasoning: string;
   handoff_code: string | null;
+  code_delivery_channel?: string | null;
   evaluated_at: string;
+}
+
+export interface DeliverCodeResponse {
+  verification_id: string;
+  handoff_code: string;
+  warning: string;
 }
 
 export interface RecoveryRecord {
@@ -101,7 +110,8 @@ export interface RecoveryRecord {
   status: RecoveryStatus;
   pickup_location: string;
   pickup_time: string;
-  handoff_code: string;
+  handoff_code: string | null;
+  code_hint?: string | null;
   notes: string | null;
   updated_at: string;
 }

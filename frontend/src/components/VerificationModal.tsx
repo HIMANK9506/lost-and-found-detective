@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { X, ShieldCheck } from "lucide-react";
+import { X, ShieldCheck, KeyRound } from "lucide-react";
 import {
   ApiClientError,
+  deliverHandoffCode,
   startVerification,
   submitVerification,
 } from "../api/client";
@@ -14,7 +15,11 @@ import type {
 interface VerificationModalProps {
   match: MatchCandidate;
   onClose: () => void;
-  onVerified: (result: VerificationResult, match: MatchCandidate) => void;
+  onVerified: (
+    result: VerificationResult,
+    match: MatchCandidate,
+    retrievedCode?: string
+  ) => void;
 }
 
 export function VerificationModal({
@@ -27,6 +32,8 @@ export function VerificationModal({
   const [session, setSession] = useState<VerificationSessionPublic | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [result, setResult] = useState<VerificationResult | null>(null);
+  const [deliveredCode, setDeliveredCode] = useState<string | null>(null);
+  const [deliveryWarning, setDeliveryWarning] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -96,6 +103,29 @@ export function VerificationModal({
         err instanceof ApiClientError
           ? err.message
           : "Failed to evaluate verification answers."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeliverCode() {
+    if (!result) return;
+    setErrorMessage(null);
+    setBusy(true);
+    try {
+      const receipt = await deliverHandoffCode(
+        result.verification_id,
+        claimantContact
+      );
+      setDeliveredCode(receipt.handoff_code);
+      setDeliveryWarning(receipt.warning);
+      onVerified(result, match, receipt.handoff_code);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not retrieve private handoff code."
       );
     } finally {
       setBusy(false);
@@ -204,23 +234,48 @@ export function VerificationModal({
         )}
 
         {result && (
-          <div
-            className={
-              result.status === "confirmed"
-                ? "alert alert-success"
-                : "alert alert-error"
-            }
-            role="status"
-          >
-            <p>
-              <strong>Result:</strong> {result.status.toUpperCase()} (Score:{" "}
-              {result.score}/100)
-            </p>
-            <p>{result.reasoning}</p>
-            {result.handoff_code && (
+          <div>
+            <div
+              className={
+                result.status === "confirmed"
+                  ? "alert alert-success"
+                  : result.status === "needs_review"
+                  ? "alert alert-warning"
+                  : "alert alert-error"
+              }
+              role="status"
+            >
               <p>
-                <strong>Handoff Code:</strong> <code>{result.handoff_code}</code>
+                <strong>Result:</strong> {result.status.toUpperCase()} (Score:{" "}
+                {result.score}/100)
               </p>
+              <p>{result.reasoning}</p>
+            </div>
+
+            {result.status === "confirmed" && !deliveredCode && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={handleDeliverCode}
+              >
+                <KeyRound size={16} aria-hidden="true" />
+                {busy
+                  ? "Retrieving Single-Use Code..."
+                  : "Retrieve Private Handoff Code"}
+              </button>
+            )}
+
+            {deliveredCode && (
+              <div className="alert alert-success" role="status">
+                <p>
+                  <strong>Private Handoff Code:</strong>{" "}
+                  <code>{deliveredCode}</code>
+                </p>
+                {deliveryWarning && (
+                  <p className="field-hint">{deliveryWarning}</p>
+                )}
+              </div>
             )}
           </div>
         )}

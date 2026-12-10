@@ -4,7 +4,7 @@ import { createItem, ApiClientError } from "../api/client";
 import type { CreateItemResponse, ReportType } from "../types/api";
 
 const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 interface IntakeFormProps {
   onItemCreated: (response: CreateItemResponse) => void;
@@ -45,7 +45,7 @@ export function IntakeForm({ onItemCreated }: IntakeFormProps) {
       return;
     }
     if (file.size > MAX_IMAGE_BYTES) {
-      setErrorMessage("Image must be 5 MB or smaller.");
+      setErrorMessage("Image must be 4 MB or smaller.");
       event.target.value = "";
       return;
     }
@@ -68,7 +68,9 @@ export function IntakeForm({ onItemCreated }: IntakeFormProps) {
       return;
     }
     if (description.trim().length < 10) {
-      setErrorMessage("Description must be at least 10 characters so the AI can match attributes.");
+      setErrorMessage(
+        "Description must be at least 10 characters so the AI can match attributes."
+      );
       return;
     }
     if (locationText.trim().length < 2) {
@@ -76,7 +78,9 @@ export function IntakeForm({ onItemCreated }: IntakeFormProps) {
       return;
     }
     if (!reporterName.trim() || !reporterContact.trim()) {
-      setErrorMessage("Please enter your name and contact email/handle for match alerts.");
+      setErrorMessage(
+        "Please enter your name and contact email/handle for match alerts."
+      );
       return;
     }
 
@@ -114,7 +118,7 @@ export function IntakeForm({ onItemCreated }: IntakeFormProps) {
     <section className="card" aria-labelledby={`${formId}-heading`}>
       <h2 id={`${formId}-heading`}>Report a Lost or Found Item</h2>
       <p className="field-hint">
-        Gemini multimodal extracts visual &amp; text clues, keeps hidden details private for ownership verification, and runs autonomous matching immediately.
+        Gemini multimodal extracts visual &amp; text clues, keeps private details out of public listings, and runs autonomous matching immediately.
       </p>
 
       {errorMessage && (
@@ -175,7 +179,7 @@ export function IntakeForm({ onItemCreated }: IntakeFormProps) {
             onChange={(e) => setDescription(e.target.value)}
           />
           <span id={`${formId}-desc-hint`} className="field-hint">
-            Mention distinguishing details. For found items, our agent turns subtle clues into non-leading verification questions.
+            Mention distinguishing details. For found items, private facts and photos stay redacted until ownership is verified.
           </span>
         </div>
 
@@ -235,15 +239,19 @@ export function IntakeForm({ onItemCreated }: IntakeFormProps) {
 
         <div className="field field-full">
           <label htmlFor={`${formId}-image`}>
-            <Upload size={16} aria-hidden="true" /> Item Photo (JPEG, PNG, or WebP, max 5 MB)
+            <Upload size={16} aria-hidden="true" /> Item Photo (JPEG, PNG, or WebP, max 4 MB)
           </label>
           <input
             id={`${formId}-image`}
             className="input"
             type="file"
             accept="image/jpeg,image/png,image/webp"
+            aria-describedby={`${formId}-privacy-hint`}
             onChange={handleFileChange}
           />
+          <span id={`${formId}-privacy-hint`} className="field-hint">
+            Privacy notice: EXIF metadata is stripped and images are resized for Gemini matching. Found photos stay hidden until verified, and reports can be deleted in All Items.
+          </span>
           {previewUrl && (
             <img
               src={previewUrl}

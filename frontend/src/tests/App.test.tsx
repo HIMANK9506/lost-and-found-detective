@@ -76,8 +76,9 @@ function mockFetchHandlers() {
     match_id: "mch_1",
     status: "confirmed",
     score: 95,
-    reasoning: "Matches hidden blue lanyard detail.",
-    handoff_code: "LF-9042",
+    reasoning: "Specific details were corroborated.",
+    handoff_code: null,
+    code_delivery_channel: "private_claim_receipt",
     evaluated_at: "2026-12-10T07:12:00Z",
   };
 
@@ -117,6 +118,9 @@ function mockFetchHandlers() {
         201
       );
     }
+    if (url.includes("/api/v1/matches/mch_1/dismiss")) {
+      return jsonResponse({ ...sampleMatch, status: "dismissed" }, 200);
+    }
     if (url.includes("/api/v1/matches")) {
       return jsonResponse({ matches: [sampleMatch] });
     }
@@ -128,6 +132,16 @@ function mockFetchHandlers() {
     }
     if (url.includes("/api/v1/verifications/ver_1/submit")) {
       return jsonResponse(verificationResult, 200);
+    }
+    if (url.includes("/api/v1/verifications/ver_1/deliver-code")) {
+      return jsonResponse(
+        {
+          verification_id: "ver_1",
+          handoff_code: "LF-A1B2C3D4E5F6",
+          warning: "Single-use private handoff code retrieved.",
+        },
+        200
+      );
     }
     return jsonResponse({ error: { code: "NOT_FOUND", message: "Not found" } }, 404);
   });
@@ -153,6 +167,31 @@ describe("The Lost & Found Detective UI", () => {
     expect(axeResults.violations).toEqual([]);
   });
 
+  it("supports roving tabIndex and moves focus on ArrowRight/ArrowLeft/Home/End", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const reportTab = screen.getByRole("tab", { name: /Report Item/i });
+    const matchesTab = screen.getByRole("tab", { name: /Matches/i });
+    const recoveryTab = screen.getByRole("tab", { name: /Recovery/i });
+
+    expect(reportTab).toHaveAttribute("tabindex", "0");
+    expect(matchesTab).toHaveAttribute("tabindex", "-1");
+
+    reportTab.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(matchesTab).toHaveFocus();
+    expect(matchesTab).toHaveAttribute("tabindex", "0");
+    expect(reportTab).toHaveAttribute("tabindex", "-1");
+
+    await user.keyboard("{End}");
+    expect(recoveryTab).toHaveFocus();
+    expect(recoveryTab).toHaveAttribute("tabindex", "0");
+
+    await user.keyboard("{Home}");
+    expect(reportTab).toHaveFocus();
+  });
+
   it("validates short description before submitting intake form", async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -174,7 +213,7 @@ describe("The Lost & Found Detective UI", () => {
     ).toBeInTheDocument();
   });
 
-  it("completes intake submission and transitions to matches + verification", async () => {
+  it("completes intake, verification, private code retrieval, and Escape modal close", async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -225,7 +264,22 @@ describe("The Lost & Found Detective UI", () => {
     await user.click(screen.getByRole("button", { name: /Submit Answers/i }));
 
     await waitFor(() =>
-      expect(screen.getByText(/LF-9042/i)).toBeInTheDocument()
+      expect(
+        screen.getByRole("button", { name: /Retrieve Private Handoff Code/i })
+      ).toBeInTheDocument()
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /Retrieve Private Handoff Code/i })
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText(/LF-A1B2C3D4E5F6/i)).toBeInTheDocument()
+    );
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     );
   });
 });

@@ -5,29 +5,53 @@ import json
 import logging
 import os
 import secrets
-import string
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.concurrency import run_in_threadpool
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from .agents import agents, fallback_match, make_agent_step
 from .config import settings
 from .repository import repository
 from .schemas import (
-    AgentStep, ExtractedAttributes, ItemPublic, ItemRecord, ItemStatus, MatchCandidate,
-    NotificationEvent, PrivateExtraction, RecoveryComplete, RecoveryCreate, RecoveryRecord,
-    ReportType, VerificationResult, VerificationStart, VerificationSubmit,
+    DeliverCodeRequest,
+    DeliverCodeResponse,
+    ExtractedAttributes,
+    ItemPublic,
+    ItemRecord,
+    ItemStatus,
+    MatchCandidate,
+    MatchDismissRequest,
+    NotificationEvent,
+    PrivateExtraction,
+    RecoveryComplete,
+    RecoveryCreate,
+    RecoveryRecord,
+    ReportType,
+    VerificationResult,
+    VerificationStart,
+    VerificationSubmit,
 )
-from .security import read_safe_image
+from .security import (
+    client_ip,
+    generate_handoff_code,
+    hash_handoff_code,
+    rate_limiter,
+    read_safe_image,
+    redact_private_text,
+    sanitize_public_description,
+    seal_handoff_code,
+    unseal_handoff_code,
+    verify_handoff_code,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("lost_and_found")
@@ -36,7 +60,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
 
@@ -50,6 +74,7 @@ async def security_headers(request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
     return response
+
 
 _subscribers: dict[asyncio.Queue[dict[str, Any]], asyncio.AbstractEventLoop] = {}
 _subscriber_lock = threading.Lock()
@@ -84,10 +109,21 @@ def _put_event(queue: asyncio.Queue[dict[str, Any]], event: dict[str, Any]) -> N
         pass
 
 
-def notify(event_type: str, title: str, message: str, item_id: str | None = None, match_id: str | None = None) -> dict[str, Any]:
+def notify(
+    event_type: str,
+    title: str,
+    message: str,
+    item_id: str | None = None,
+    match_id: str | None = None,
+) -> dict[str, Any]:
     event = NotificationEvent(
-        id=new_id("ntf"), type=event_type, title=title[:120], message=message[:500],
-        item_id=item_id, match_id=match_id, timestamp=now(),
+        id=new_id("ntf"),
+        type=event_type,
+        title=title[:120],
+        message=message[:500],
+        item_id=item_id,
+        match_id=match_id,
+        timestamp=now(),
     ).model_dump(mode="json")
     repository.put("notifications", event["id"], event)
     with _subscriber_lock:
@@ -104,7 +140,7 @@ def record_to_public(stored: dict[str, Any]) -> ItemPublic:
     return ItemRecord.model_validate(stored).public
 
 
-def safe_public_attributes(extracted: PrivateExtraction, public_description: str) -> ExtractedAttributes:
+def safe_public_attributes(extracted: PrivateExtraction, public_summary: str) -> ExtractedAttributes:
     private_facts = [fact.strip().lower() for fact in extracted.hidden_details if fact.strip()]
 
     def is_private(value: str | None) -> bool:
@@ -126,7 +162,7 @@ def safe_public_attributes(extracted: PrivateExtraction, public_description: str
         brand=extracted.brand if not is_private(extracted.brand) else None,
         distinguishing_marks=[value for value in extracted.distinguishing_marks if not is_private(value)],
         ocr_text=[value for value in extracted.ocr_text if not is_private(value)],
-        normalized_summary=public_description[:300],
+        normalized_summary=redact_private_text(public_summary, extracted.hidden_details)[:300],
     )
 
 
@@ -152,7 +188,8 @@ def build_matches(item: ItemPublic) -> tuple[list[MatchCandidate], list[dict[str
         lost, found = (item, other) if item.report_type == "lost" else (other, item)
         previous = existing.get((lost.id, found.id))
         if previous:
-            output.append(previous)
+            if previous.status != "dismissed":
+                output.append(previous)
             continue
         score = agents.score_match(lost, found) if agents.ready and heuristic >= 30 else None
         if score is None:
@@ -160,14 +197,27 @@ def build_matches(item: ItemPublic) -> tuple[list[MatchCandidate], list[dict[str
         if score.confidence < 35:
             continue
         match = MatchCandidate(
-            id=new_id("mch"), lost_item_id=lost.id, found_item_id=found.id,
-            lost_item=lost, found_item=found, confidence=score.confidence,
-            visual_score=score.visual_score, spatiotemporal_score=score.spatiotemporal_score,
-            match_reasons=score.reasons[:4], status="matched", created_at=now(),
+            id=new_id("mch"),
+            lost_item_id=lost.id,
+            found_item_id=found.id,
+            lost_item=lost,
+            found_item=found,
+            confidence=score.confidence,
+            visual_score=score.visual_score,
+            spatiotemporal_score=score.spatiotemporal_score,
+            match_reasons=score.reasons[:4],
+            status="matched",
+            created_at=now(),
         )
         repository.put("matches", match.id, match.model_dump(mode="json"))
         output.append(match)
-        notify("match_found", f"Potential match found ({match.confidence}%)", f"{lost.title} may match {found.title}.", lost.id, match.id)
+        notify(
+            "match_found",
+            f"Potential match found ({match.confidence}%)",
+            f"{lost.title} may match {found.title}.",
+            lost.id,
+            match.id,
+        )
         steps.append(make_agent_step("matcher_agent", f"Ranked a candidate pair at {match.confidence}% confidence"))
     return output, steps
 
@@ -176,45 +226,117 @@ def _error(code: str, message: str, status: int) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
+def _recovery_public(stored: dict[str, Any]) -> RecoveryRecord:
+    return RecoveryRecord(
+        id=stored["id"],
+        match_id=stored["match_id"],
+        verification_id=stored["verification_id"],
+        status=stored["status"],
+        pickup_location=stored["pickup_location"],
+        pickup_time=stored["pickup_time"],
+        handoff_code=None,
+        code_hint=stored.get("code_hint") or "LF-************",
+        notes=stored.get("notes"),
+        updated_at=stored["updated_at"],
+    )
+
+
 @app.exception_handler(HTTPException)
 async def api_http_error(_, exc: HTTPException):
     detail = exc.detail if isinstance(exc.detail, dict) else {"code": "REQUEST_ERROR", "message": str(exc.detail)}
     return Response(
-        content=json.dumps({"error": {"code": detail.get("code", "REQUEST_ERROR"), "message": detail.get("message", "Request failed"), "details": None}}),
-        status_code=exc.status_code, media_type="application/json",
+        content=json.dumps({
+            "error": {
+                "code": detail.get("code", "REQUEST_ERROR"),
+                "message": detail.get("message", "Request failed"),
+                "details": None,
+            }
+        }),
+        status_code=exc.status_code,
+        media_type="application/json",
         headers=exc.headers,
     )
 
 
 @app.exception_handler(ValidationError)
 async def api_validation_error(_, exc: ValidationError):
-    return Response(content=json.dumps({"error": {"code": "VALIDATION_ERROR", "message": "The request did not match the expected format.", "details": exc.errors(include_input=False)}}), status_code=422, media_type="application/json")
+    return Response(
+        content=json.dumps({
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "The request did not match the expected format.",
+                "details": exc.errors(include_input=False),
+            }
+        }),
+        status_code=422,
+        media_type="application/json",
+    )
 
 
 @app.exception_handler(RequestValidationError)
 async def request_validation_error(_, exc: RequestValidationError):
     errors = [{"loc": error.get("loc"), "type": error.get("type")} for error in exc.errors()]
-    return Response(content=json.dumps({"error": {"code": "VALIDATION_ERROR", "message": "The request did not match the expected format.", "details": errors}}), status_code=422, media_type="application/json")
+    return Response(
+        content=json.dumps({
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "The request did not match the expected format.",
+                "details": errors,
+            }
+        }),
+        status_code=422,
+        media_type="application/json",
+    )
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "db_backend": settings.db_backend.lower(), "gemini_configured": agents.ready, "timestamp": now().isoformat()}
+    return {
+        "status": "ok",
+        "db_backend": settings.db_backend.lower(),
+        "gemini_configured": agents.ready,
+        "timestamp": now().isoformat(),
+    }
 
 
 @app.post("/api/v1/items", status_code=201)
 async def create_item(
-    report_type: str = Form(...), title: str = Form(...), description: str = Form(...),
-    location_text: str = Form(...), event_timestamp: str = Form(...), reporter_name: str = Form(...),
-    reporter_contact: str = Form(...), latitude: float | None = Form(None), longitude: float | None = Form(None),
+    request: Request,
+    report_type: str = Form(...),
+    title: str = Form(...),
+    description: str = Form(...),
+    location_text: str = Form(...),
+    event_timestamp: str = Form(...),
+    reporter_name: str = Form(...),
+    reporter_contact: str = Form(...),
+    latitude: float | None = Form(None),
+    longitude: float | None = Form(None),
     image: UploadFile | None = File(None),
 ):
-    title, description, location_text, reporter_name, reporter_contact = [v.strip() for v in (title, description, location_text, reporter_name, reporter_contact)]
+    rate_limiter.check("gemini_intake", client_ip(request), settings.gemini_route_limit_per_window, settings.rate_limit_window_seconds)
+    title, description, location_text, reporter_name, reporter_contact = [
+        v.strip() for v in (title, description, location_text, reporter_name, reporter_contact)
+    ]
     if report_type not in ("lost", "found"):
         raise _error("VALIDATION_ERROR", "report_type must be 'lost' or 'found'.", 422)
-    if not title or len(title) > 160 or not description or len(description) > 2000 or not location_text or len(location_text) > 240 or not reporter_name or len(reporter_name) > 100 or not reporter_contact or len(reporter_contact) > 200:
+    if (
+        not title
+        or len(title) > 160
+        or not description
+        or len(description) > 2000
+        or not location_text
+        or len(location_text) > 240
+        or not reporter_name
+        or len(reporter_name) > 100
+        or not reporter_contact
+        or len(reporter_contact) > 200
+    ):
         raise _error("VALIDATION_ERROR", "One or more item fields are empty or exceed their allowed length.", 422)
-    if (latitude is None) != (longitude is None) or (latitude is not None and not -90 <= latitude <= 90) or (longitude is not None and not -180 <= longitude <= 180):
+    if (
+        (latitude is None) != (longitude is None)
+        or (latitude is not None and not -90 <= latitude <= 90)
+        or (longitude is not None and not -180 <= longitude <= 180)
+    ):
         raise _error("VALIDATION_ERROR", "Provide both valid latitude and longitude, or neither.", 422)
     try:
         happened = datetime.fromisoformat(event_timestamp.replace("Z", "+00:00"))
@@ -222,27 +344,55 @@ async def create_item(
         raise _error("VALIDATION_ERROR", "event_timestamp must be an ISO 8601 date-time.", 422) from exc
     if happened.tzinfo is None:
         raise _error("VALIDATION_ERROR", "event_timestamp must include a timezone.", 422)
+
     image_data = await read_safe_image(image)
     extracted = await run_in_threadpool(agents.extract, title, description, image_data)
+    public_summary = sanitize_public_description(
+        description, extracted.normalized_summary, extracted.hidden_details, report_type
+    )
     created = now()
     item_id = new_id("itm")
     public = ItemPublic(
-        id=item_id, report_type=report_type, status="open", title=title, description=description,
-        location_text=location_text, latitude=latitude, longitude=longitude,
-        event_timestamp=happened, reporter_name=reporter_name,
+        id=item_id,
+        report_type=report_type,
+        status="open",
+        title=title,
+        description=public_summary,
+        location_text=location_text,
+        latitude=latitude,
+        longitude=longitude,
+        event_timestamp=happened,
+        reporter_name=reporter_name,
         image_url=f"/api/v1/items/{item_id}/image" if image_data and report_type == "lost" else None,
-        extracted_attributes=safe_public_attributes(extracted, description),
-        created_at=created, updated_at=created,
+        extracted_attributes=safe_public_attributes(extracted, public_summary),
+        created_at=created,
+        updated_at=created,
     )
     record = ItemRecord(
-        public=public, reporter_contact=reporter_contact, private_extraction=extracted,
+        public=public,
+        raw_description=description,
+        reporter_contact=reporter_contact,
+        private_extraction=extracted,
         image_b64=base64.b64encode(image_data[0]).decode("ascii") if image_data else None,
         image_mime=image_data[1] if image_data else None,
     )
     await run_in_threadpool(repository.put, "items", item_id, record.model_dump(mode="json"))
-    await run_in_threadpool(notify, "item_ingested", "Item report received", f"Your {report_type} item report is ready for matching.", item_id)
+    await run_in_threadpool(
+        notify,
+        "item_ingested",
+        "Item report received",
+        f"Your {report_type} item report is ready for matching.",
+        item_id,
+    )
     matches, match_steps = await run_in_threadpool(build_matches, public)
-    trace = [make_agent_step("intake_agent", f"Extracted item attributes with {settings.gemini_model}" if agents.ready else "Prepared item attributes using the offline extraction fallback")]
+    trace = [
+        make_agent_step(
+            "intake_agent",
+            f"Extracted item attributes with {settings.gemini_model}"
+            if agents.ready
+            else "Prepared item attributes using the offline extraction fallback",
+        )
+    ]
     trace.extend(match_steps)
     return {"item": public, "matches": matches, "agent_trace": trace}
 
@@ -269,8 +419,26 @@ def item_detail(item_id: str):
     item = get_item_record(item_id)
     if not item:
         raise _error("NOT_FOUND", "Item report was not found.", 404)
-    matches = [MatchCandidate.model_validate(row) for row in repository.list("matches") if item_id in (row.get("lost_item_id"), row.get("found_item_id"))]
+    matches = [
+        MatchCandidate.model_validate(row)
+        for row in repository.list("matches")
+        if item_id in (row.get("lost_item_id"), row.get("found_item_id")) and row.get("status") != "dismissed"
+    ]
     return {"item": item.public, "matches": matches}
+
+
+@app.delete("/api/v1/items/{item_id}")
+def delete_item(item_id: str):
+    item = get_item_record(item_id)
+    if not item:
+        raise _error("NOT_FOUND", "Item report was not found.", 404)
+    repository.delete("items", item_id)
+    removed_matches = 0
+    for row in repository.list("matches"):
+        if item_id in (row.get("lost_item_id"), row.get("found_item_id")) and row.get("status") != "recovered":
+            if repository.delete("matches", row["id"]):
+                removed_matches += 1
+    return {"deleted": True, "item_id": item_id, "removed_matches": removed_matches}
 
 
 @app.get("/api/v1/items/{item_id}/image")
@@ -280,10 +448,16 @@ def item_image(item_id: str):
         raise _error("NOT_FOUND", "Image was not found.", 404)
     if item.public.report_type == "found" and item.public.status not in {"confirmed", "recovered"}:
         raise _error("NOT_FOUND", "Image is private until ownership has been confirmed.", 404)
-    return Response(content=base64.b64decode(item.image_b64), media_type=item.image_mime or "image/jpeg", headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"})
+    return Response(
+        content=base64.b64decode(item.image_b64),
+        media_type=item.image_mime or "image/jpeg",
+        headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"},
+    )
 
 
-def match_for_item(item_id: str):
+@app.post("/api/v1/items/{item_id}/match")
+def rerun_match(item_id: str, request: Request):
+    rate_limiter.check("gemini_match", client_ip(request), settings.gemini_route_limit_per_window, settings.rate_limit_window_seconds)
     item = get_item_record(item_id)
     if not item:
         raise _error("NOT_FOUND", "Item report was not found.", 404)
@@ -291,16 +465,17 @@ def match_for_item(item_id: str):
     return {"item_id": item_id, "matches": matches, "agent_trace": steps}
 
 
-@app.post("/api/v1/items/{item_id}/match")
-def rerun_match(item_id: str):
-    return match_for_item(item_id)
-
-
 @app.get("/api/v1/matches")
-def list_matches(item_id: str | None = None, min_confidence: int = Query(0, ge=0, le=100)):
+def list_matches(
+    item_id: str | None = None,
+    min_confidence: int = Query(0, ge=0, le=100),
+    include_dismissed: bool = False,
+):
     matches = []
     for raw in repository.list("matches"):
         candidate = MatchCandidate.model_validate(raw)
+        if not include_dismissed and candidate.status == "dismissed":
+            continue
         if candidate.confidence < min_confidence or (item_id and item_id not in (candidate.lost_item_id, candidate.found_item_id)):
             continue
         matches.append(candidate)
@@ -308,10 +483,25 @@ def list_matches(item_id: str | None = None, min_confidence: int = Query(0, ge=0
     return {"matches": matches[:200]}
 
 
-@app.post("/api/v1/verifications/start", status_code=201)
-def start_verification(payload: VerificationStart):
-    match = get_match(payload.match_id)
+@app.post("/api/v1/matches/{match_id}/dismiss")
+def dismiss_match(match_id: str, payload: MatchDismissRequest | None = None):
+    match = get_match(match_id)
     if not match:
+        raise _error("NOT_FOUND", "Match candidate was not found.", 404)
+    if match.status in {"confirmed", "recovered"}:
+        raise _error("CONFLICT", "Cannot dismiss a confirmed or recovered match.", 409)
+    match.status = "dismissed"
+    if payload and payload.reason:
+        match.match_reasons = [*match.match_reasons[:3], f"Dismissed: {payload.reason}"][:4]
+    repository.put("matches", match.id, match.model_dump(mode="json"))
+    return match
+
+
+@app.post("/api/v1/verifications/start", status_code=201)
+def start_verification(payload: VerificationStart, request: Request):
+    rate_limiter.check("verify_start", client_ip(request), settings.gemini_route_limit_per_window, settings.rate_limit_window_seconds)
+    match = get_match(payload.match_id)
+    if not match or match.status == "dismissed":
         raise _error("NOT_FOUND", "Potential match was not found.", 404)
     found_record = get_item_record(match.found_item_id)
     if not found_record:
@@ -320,19 +510,34 @@ def start_verification(payload: VerificationStart):
     prompts = agents.questions(facts) if agents.ready else None
     private_terms = {word.lower() for fact in facts for word in fact.replace("-", " ").split() if len(word) > 3}
     leaks_details = any(
-        len(private_terms & {word.lower() for word in prompt.replace("-", " ").split() if len(word) > 3}) / max(1, len(private_terms)) >= 0.4
+        len(private_terms & {word.lower() for word in prompt.replace("-", " ").split() if len(word) > 3})
+        / max(1, len(private_terms))
+        >= 0.4
         for prompt in (prompts or [])
     )
     if prompts and leaks_details:
         prompts = None
     if not prompts:
-        prompts = ["Describe a distinctive detail or attachment not included in the report title.", "Where on the item is a mark or feature that you remember?"]
+        prompts = [
+            "Describe a distinctive detail or attachment not included in the public report summary.",
+            "Where on the item is a mark, sticker, or serial feature that you remember?",
+        ]
     verification_id = new_id("ver")
     questions = [{"id": f"q{index + 1}", "prompt": prompt[:240], "hint": None} for index, prompt in enumerate(prompts[:3])]
     record = {
-        "verification_id": verification_id, "match_id": payload.match_id, "status": "pending_answers",
-        "questions": questions, "created_at": now().isoformat(), "claimant_name": payload.claimant_name,
-        "claimant_contact": payload.claimant_contact, "answers": None, "score": None, "handoff_code": None,
+        "verification_id": verification_id,
+        "match_id": payload.match_id,
+        "status": "pending_answers",
+        "questions": questions,
+        "created_at": now().isoformat(),
+        "claimant_name": payload.claimant_name,
+        "claimant_contact": payload.claimant_contact,
+        "answers": None,
+        "score": None,
+        "handoff_salt": None,
+        "handoff_verifier": None,
+        "sealed_code": None,
+        "code_delivered": False,
     }
     repository.put("verifications", verification_id, record)
     match.status = "verifying"
@@ -343,12 +548,19 @@ def start_verification(payload: VerificationStart):
             item_record.public.status = "verifying"
             item_record.public.updated_at = now()
             repository.put("items", item_id, item_record.model_dump(mode="json"))
-    notify("verification_started", "Ownership check started", "A potential owner is answering item-specific questions.", match.lost_item_id, match.id)
+    notify(
+        "verification_started",
+        "Ownership check started",
+        "A potential owner is answering item-specific questions.",
+        match.lost_item_id,
+        match.id,
+    )
     return {key: record[key] for key in ("verification_id", "match_id", "status", "questions", "created_at")}
 
 
 @app.post("/api/v1/verifications/{verification_id}/submit")
-def submit_verification(verification_id: str, payload: VerificationSubmit):
+def submit_verification(verification_id: str, payload: VerificationSubmit, request: Request):
+    rate_limiter.check("verify_submit", client_ip(request), settings.gemini_route_limit_per_window, settings.rate_limit_window_seconds)
     record = get_verification(verification_id)
     if not record:
         raise _error("NOT_FOUND", "Verification session was not found.", 404)
@@ -371,14 +583,44 @@ def submit_verification(verification_id: str, payload: VerificationSubmit):
         status = evaluation.decision if score >= 55 or evaluation.decision == "rejected" else "needs_review"
     else:
         status = "confirmed" if score >= 55 and bool(facts) else "needs_review" if score >= 20 or not facts else "rejected"
-    code = "LF-" + "".join(secrets.choice(string.digits) for _ in range(4)) if status == "confirmed" else None
-    record.update(status=status, answers=answers, score=score, handoff_code=code, evaluated_at=now().isoformat())
+
+    salt = None
+    verifier = None
+    sealed = None
+    if status == "confirmed":
+        raw_code = generate_handoff_code()
+        salt = secrets.token_hex(16)
+        verifier = hash_handoff_code(raw_code, salt)
+        sealed = seal_handoff_code(raw_code, settings.sealing_key_material)
+
+    record.update(
+        status=status,
+        answers=answers,
+        score=score,
+        handoff_salt=salt,
+        handoff_verifier=verifier,
+        sealed_code=sealed,
+        code_delivered=False,
+        evaluated_at=now().isoformat(),
+    )
     repository.put("verifications", verification_id, record)
-    # Avoid returning details that could teach another claimant the private answer.
+
+    # Never expose the handoff code or private details in the evaluation response.
     public = VerificationResult(
-        verification_id=verification_id, match_id=record["match_id"], status=status, score=score,
-        reasoning="Specific details were corroborated." if status == "confirmed" else "The responses need a manual review." if status == "needs_review" else "The submitted details did not establish ownership.",
-        handoff_code=code, evaluated_at=now(),
+        verification_id=verification_id,
+        match_id=record["match_id"],
+        status=status,
+        score=score,
+        reasoning=(
+            "Specific details were corroborated."
+            if status == "confirmed"
+            else "The responses need a manual review."
+            if status == "needs_review"
+            else "The submitted details did not establish ownership."
+        ),
+        handoff_code=None,
+        code_delivery_channel="private_claim_receipt" if status == "confirmed" else None,
+        evaluated_at=now(),
     )
     if match and status == "confirmed":
         match.status = "confirmed"
@@ -400,41 +642,116 @@ def submit_verification(verification_id: str, payload: VerificationSubmit):
                 item_record.public.status = "matched"
                 item_record.public.updated_at = now()
                 repository.put("items", item_id, item_record.model_dump(mode="json"))
-    notify("verification_result", "Ownership check complete", "A potential owner verification has been evaluated.", match.lost_item_id if match else None, record["match_id"])
+    notify(
+        "verification_result",
+        "Ownership check complete",
+        "A potential owner verification has been evaluated.",
+        match.lost_item_id if match else None,
+        record["match_id"],
+    )
     return public
 
 
-@app.post("/api/v1/recoveries", status_code=201)
+@app.post("/api/v1/verifications/{verification_id}/deliver-code", response_model=DeliverCodeResponse)
+def deliver_handoff_code(verification_id: str, payload: DeliverCodeRequest, request: Request):
+    """Single-use controlled private delivery gated by verified claimant contact."""
+    rate_limiter.check("deliver_code", f"{verification_id}:{client_ip(request)}", 6, settings.rate_limit_window_seconds)
+    record = get_verification(verification_id)
+    if not record:
+        raise _error("NOT_FOUND", "Verification session was not found.", 404)
+    if record.get("status") != "confirmed":
+        raise _error("CONFLICT", "Handoff code is only available after ownership confirmation.", 409)
+    expected_contact = str(record.get("claimant_contact", "")).strip().lower()
+    provided_contact = payload.claimant_contact.strip().lower()
+    if not expected_contact or not hmac.compare_digest(provided_contact, expected_contact):
+        raise _error("FORBIDDEN", "Claimant contact did not match the verified session.", 403)
+    sealed = record.get("sealed_code")
+    if record.get("code_delivered") or not sealed:
+        raise _error("CONFLICT", "Handoff code has already been retrieved once.", 409)
+    raw_code = unseal_handoff_code(sealed, settings.sealing_key_material)
+    if not raw_code:
+        raise _error("INTERNAL_ERROR", "Unable to retrieve private handoff code.", 500)
+    record["sealed_code"] = None
+    record["code_delivered"] = True
+    repository.put("verifications", verification_id, record)
+    return DeliverCodeResponse(
+        verification_id=verification_id,
+        handoff_code=raw_code,
+        warning="Single-use private handoff code retrieved. Save it now; it will not be shown again.",
+    )
+
+
+@app.post("/api/v1/recoveries", status_code=201, response_model=RecoveryRecord)
 def schedule_recovery(payload: RecoveryCreate):
     verification = get_verification(payload.verification_id)
     if not verification or verification["match_id"] != payload.match_id:
         raise _error("NOT_FOUND", "Confirmed verification was not found for this match.", 404)
-    if verification["status"] != "confirmed" or not verification.get("handoff_code"):
+    if verification["status"] != "confirmed" or not verification.get("handoff_verifier"):
         raise _error("CONFLICT", "Recovery requires a confirmed ownership check.", 409)
     if payload.pickup_time < now():
         raise _error("VALIDATION_ERROR", "pickup_time must be in the future.", 422)
-    recovery = RecoveryRecord(
-        id=new_id("rec"), match_id=payload.match_id, verification_id=payload.verification_id,
-        status="scheduled", pickup_location=payload.pickup_location, pickup_time=payload.pickup_time,
-        handoff_code=verification["handoff_code"], notes=payload.notes, updated_at=now(),
+    stored = {
+        "id": new_id("rec"),
+        "match_id": payload.match_id,
+        "verification_id": payload.verification_id,
+        "status": "scheduled",
+        "pickup_location": payload.pickup_location,
+        "pickup_time": payload.pickup_time.isoformat(),
+        "handoff_salt": verification["handoff_salt"],
+        "handoff_verifier": verification["handoff_verifier"],
+        "code_hint": "LF-************",
+        "failed_attempts": 0,
+        "locked_until": None,
+        "notes": payload.notes,
+        "updated_at": now().isoformat(),
+    }
+    repository.put("recoveries", stored["id"], stored)
+    notify(
+        "recovery_scheduled",
+        "Recovery scheduled",
+        "Pickup details are ready for the claimant and finder.",
+        match_id=payload.match_id,
     )
-    repository.put("recoveries", recovery.id, recovery.model_dump(mode="json"))
-    notify("recovery_scheduled", "Recovery scheduled", "Pickup details are ready for the claimant and finder.", match_id=payload.match_id)
-    return recovery
+    return _recovery_public(stored)
 
 
-@app.post("/api/v1/recoveries/{recovery_id}/complete")
-def complete_recovery(recovery_id: str, payload: RecoveryComplete):
+@app.post("/api/v1/recoveries/{recovery_id}/complete", response_model=RecoveryRecord)
+def complete_recovery(recovery_id: str, payload: RecoveryComplete, request: Request):
+    rate_limiter.check("recovery_complete", f"{recovery_id}:{client_ip(request)}", 10, settings.rate_limit_window_seconds)
     stored = repository.get("recoveries", recovery_id)
     if not stored:
         raise _error("NOT_FOUND", "Recovery record was not found.", 404)
-    if not hmac.compare_digest(str(stored["handoff_code"]), payload.handoff_code):
-        raise _error("VALIDATION_ERROR", "Handoff code did not match.", 403)
     if stored["status"] == "recovered":
-        return RecoveryRecord.model_validate(stored)
+        raise _error("CONFLICT", "This handoff code has already been used to complete recovery.", 409)
+    locked_until = stored.get("locked_until")
+    if locked_until and datetime.fromisoformat(locked_until) > now():
+        raise _error("RATE_LIMITED", "Too many failed handoff code attempts. Try again later.", 429)
+
+    valid = verify_handoff_code(
+        payload.handoff_code,
+        str(stored.get("handoff_salt") or ""),
+        str(stored.get("handoff_verifier") or ""),
+    )
+    if not valid:
+        attempts = int(stored.get("failed_attempts") or 0) + 1
+        stored["failed_attempts"] = attempts
+        stored["updated_at"] = now().isoformat()
+        if attempts >= settings.recovery_max_failed_attempts:
+            stored["locked_until"] = (now() + timedelta(seconds=settings.recovery_lockout_seconds)).isoformat()
+            repository.put("recoveries", recovery_id, stored)
+            raise _error("RATE_LIMITED", "Too many failed handoff code attempts. Recovery locked temporarily.", 429)
+        repository.put("recoveries", recovery_id, stored)
+        raise _error("VALIDATION_ERROR", "Handoff code did not match.", 403)
+
+    # Invalidate verifier after single successful use
     stored["status"] = "recovered"
+    stored["handoff_salt"] = None
+    stored["handoff_verifier"] = None
+    stored["failed_attempts"] = 0
+    stored["locked_until"] = None
     stored["updated_at"] = now().isoformat()
     repository.put("recoveries", recovery_id, stored)
+
     match = get_match(stored["match_id"])
     if match:
         match.status = "recovered"
@@ -446,7 +763,7 @@ def complete_recovery(recovery_id: str, payload: RecoveryComplete):
                 item.public.updated_at = now()
                 repository.put("items", item_id, item.model_dump(mode="json"))
     notify("item_recovered", "Item marked recovered", "The handoff was completed successfully.", match_id=stored["match_id"])
-    return RecoveryRecord.model_validate(stored)
+    return _recovery_public(stored)
 
 
 @app.get("/api/v1/notifications")
@@ -478,7 +795,11 @@ async def events():
             with _subscriber_lock:
                 _subscribers.pop(queue, None)
 
-    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 frontend_dist = os.getenv("FRONTEND_DIST_DIR", "")

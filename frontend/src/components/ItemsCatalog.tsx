@@ -1,17 +1,19 @@
 import { useState } from "react";
-import { Search, Sparkles } from "lucide-react";
+import { Search, Sparkles, Trash2 } from "lucide-react";
 import type { ItemPublic, ReportType } from "../types/api";
 
 interface ItemsCatalogProps {
   items: ItemPublic[];
   loading: boolean;
   onRerunMatch: (itemId: string) => void;
+  onDeleteItem: (itemId: string) => void;
 }
 
 export function ItemsCatalog({
   items,
   loading,
   onRerunMatch,
+  onDeleteItem,
 }: ItemsCatalogProps) {
   const [filterType, setFilterType] = useState<"all" | ReportType>("all");
   const [query, setQuery] = useState("");
@@ -131,7 +133,7 @@ export function ItemsCatalog({
                 ))}
               </div>
 
-              <div style={{ marginTop: "0.75rem" }}>
+              <div className="action-row" style={{ marginTop: "0.75rem" }}>
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -139,6 +141,14 @@ export function ItemsCatalog({
                 >
                   <Sparkles size={15} aria-hidden="true" />
                   Run AI Match Scan
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => onDeleteItem(item.id)}
+                >
+                  <Trash2 size={15} aria-hidden="true" />
+                  Delete Report
                 </button>
               </div>
             </li>

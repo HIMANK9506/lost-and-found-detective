@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import {
   SearchCheck,
   PlusCircle,
@@ -7,6 +13,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import {
+  deleteItem,
+  dismissMatch,
   getHealth,
   listItems,
   listMatches,
@@ -42,6 +50,7 @@ const TABS: Array<{ id: WorkspaceTab; label: string }> = [
 
 export function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("report");
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [items, setItems] = useState<ItemPublic[]>([]);
   const [matches, setMatches] = useState<MatchCandidate[]>([]);
@@ -49,12 +58,19 @@ export function App() {
   const [agentTrace, setAgentTrace] = useState<AgentStep[]>([]);
   const [loadingData, setLoadingData] = useState(true);
   const [sseConnected, setSseConnected] = useState(false);
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{
+    tone: "success" | "warning";
+    text: string;
+  } | null>(null);
   const [verifyingMatch, setVerifyingMatch] = useState<MatchCandidate | null>(
     null
   );
   const [confirmedVerifications, setConfirmedVerifications] = useState<
-    Array<{ match: MatchCandidate; result: VerificationResult }>
+    Array<{
+      match: MatchCandidate;
+      result: VerificationResult;
+      retrievedCode?: string;
+    }>
   >([]);
   const [recoveries, setRecoveries] = useState<RecoveryRecord[]>([]);
 
@@ -66,9 +82,13 @@ export function App() {
         listMatches(),
         listNotifications(),
       ]);
-      setItems(itemsRes.items);
-      setMatches(matchesRes.matches);
-      setNotifications(notesRes.notifications);
+      setItems((prev) => (itemsRes.items.length > 0 ? itemsRes.items : prev));
+      setMatches((prev) =>
+        matchesRes.matches.length > 0 ? matchesRes.matches : prev
+      );
+      setNotifications((prev) =>
+        notesRes.notifications.length > 0 ? notesRes.notifications : prev
+      );
     } catch {
       // Backend may still be booting during local/dev setup
     } finally {
@@ -85,7 +105,9 @@ export function App() {
     const unsubscribe = subscribeEvents(
       (event) => {
         setNotifications((prev) =>
-          prev.some((n) => n.id === event.id) ? prev : [event, ...prev].slice(0, 25)
+          prev.some((n) => n.id === event.id)
+            ? prev
+            : [event, ...prev].slice(0, 25)
         );
         if (event.type === "match_found" || event.type === "item_recovered") {
           void loadWorkspaceData();
@@ -97,30 +119,42 @@ export function App() {
   }, [loadWorkspaceData]);
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, idx: number) {
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") {
+      nextIndex = (idx + 1) % TABS.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (idx - 1 + TABS.length) % TABS.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = TABS.length - 1;
+    }
+    if (nextIndex === null) return;
     event.preventDefault();
-    const nextIndex =
-      event.key === "ArrowRight"
-        ? (idx + 1) % TABS.length
-        : (idx - 1 + TABS.length) % TABS.length;
     setActiveTab(TABS[nextIndex].id);
+    tabRefs.current[nextIndex]?.focus();
   }
 
   function handleItemCreated(response: CreateItemResponse) {
-    setItems((prev) => [response.item, ...prev]);
+    setItems((prev) => [
+      response.item,
+      ...prev.filter((item) => item.id !== response.item.id),
+    ]);
     if (response.matches.length > 0) {
       setMatches((prev) => {
         const ids = new Set(response.matches.map((m) => m.id));
         return [...response.matches, ...prev.filter((m) => !ids.has(m.id))];
       });
-      setStatusBanner(
-        `Report saved and ${response.matches.length} potential match(es) found.`
-      );
+      setStatusBanner({
+        tone: "success",
+        text: `Report saved and ${response.matches.length} potential match(es) found.`,
+      });
       setActiveTab("matches");
     } else {
-      setStatusBanner(
-        "Report saved and analyzed by Gemini. We will alert you when a match appears."
-      );
+      setStatusBanner({
+        tone: "success",
+        text: "Report saved and analyzed by Gemini. We will alert you when a match appears.",
+      });
     }
     setAgentTrace(response.agent_trace);
   }
@@ -132,32 +166,95 @@ export function App() {
         const ids = new Set(res.matches.map((m) => m.id));
         return [...res.matches, ...prev.filter((m) => !ids.has(m.id))];
       });
-      setStatusBanner(
-        `AI match scan complete: ${res.matches.length} candidate(s) evaluated.`
-      );
+      setStatusBanner({
+        tone: "success",
+        text: `AI match scan complete: ${res.matches.length} candidate(s) evaluated.`,
+      });
       setActiveTab("matches");
     } catch {
-      setStatusBanner("Could not run match scan right now.");
+      setStatusBanner({
+        tone: "warning",
+        text: "Could not run match scan right now.",
+      });
     }
   }
 
-  function handleVerified(result: VerificationResult, match: MatchCandidate) {
+  async function handleDismissMatch(matchId: string) {
+    try {
+      await dismissMatch(matchId, "Marked not a match by reviewer");
+      setMatches((prev) => prev.filter((m) => m.id !== matchId));
+      setStatusBanner({
+        tone: "success",
+        text: "Match candidate dismissed.",
+      });
+    } catch {
+      setStatusBanner({
+        tone: "warning",
+        text: "Could not dismiss match candidate.",
+      });
+    }
+  }
+
+  async function handleDeleteItem(itemId: string) {
+    try {
+      await deleteItem(itemId);
+      setItems((prev) => prev.filter((item) => item.id !== itemId));
+      setMatches((prev) =>
+        prev.filter(
+          (m) => m.lost_item_id !== itemId && m.found_item_id !== itemId
+        )
+      );
+      setStatusBanner({
+        tone: "success",
+        text: "Item report and associated image deleted.",
+      });
+    } catch {
+      setStatusBanner({
+        tone: "warning",
+        text: "Could not delete item report.",
+      });
+    }
+  }
+
+  function handleVerified(
+    result: VerificationResult,
+    match: MatchCandidate,
+    retrievedCode?: string
+  ) {
+    setMatches((prev) =>
+      prev.map((m) =>
+        m.id === match.id
+          ? {
+              ...m,
+              status:
+                result.status === "confirmed"
+                  ? "confirmed"
+                  : result.status === "rejected"
+                  ? "matched"
+                  : "verifying",
+            }
+          : m
+      )
+    );
     if (result.status === "confirmed") {
       setConfirmedVerifications((prev) => [
-        { match, result },
+        { match, result, retrievedCode },
         ...prev.filter(
           (entry) => entry.result.verification_id !== result.verification_id
         ),
       ]);
-      setStatusBanner(
-        `Ownership confirmed (${result.score}/100)! Proceed to Recovery to schedule pickup.`
-      );
+      setStatusBanner({
+        tone: "success",
+        text: retrievedCode
+          ? "Private handoff code retrieved. Proceed to Recovery to schedule pickup."
+          : `Ownership confirmed (${result.score}/100)! Retrieve your private handoff code, then schedule Recovery.`,
+      });
     } else {
-      setStatusBanner(
-        `Verification status: ${result.status} (${result.score}/100).`
-      );
+      setStatusBanner({
+        tone: "warning",
+        text: `Verification status: ${result.status} (${result.score}/100).`,
+      });
     }
-    void loadWorkspaceData();
   }
 
   function renderTabIcon(id: WorkspaceTab) {
@@ -209,9 +306,13 @@ export function App() {
         {TABS.map((tab, idx) => (
           <button
             key={tab.id}
+            ref={(el) => {
+              tabRefs.current[idx] = el;
+            }}
             id={`tab-${tab.id}`}
             type="button"
             role="tab"
+            tabIndex={activeTab === tab.id ? 0 : -1}
             className="tab-button"
             aria-selected={activeTab === tab.id}
             aria-controls={`panel-${tab.id}`}
@@ -228,8 +329,16 @@ export function App() {
       </nav>
 
       {statusBanner && (
-        <div className="alert alert-success" role="status" aria-live="polite">
-          {statusBanner}
+        <div
+          className={
+            statusBanner.tone === "warning"
+              ? "alert alert-warning"
+              : "alert alert-success"
+          }
+          role="status"
+          aria-live="polite"
+        >
+          {statusBanner.text}
         </div>
       )}
 
@@ -256,6 +365,7 @@ export function App() {
                 loading={loadingData}
                 onRefreshMatches={() => void loadWorkspaceData()}
                 onStartVerification={(match) => setVerifyingMatch(match)}
+                onDismissMatch={(matchId) => void handleDismissMatch(matchId)}
               />
             </div>
           )}
@@ -270,6 +380,7 @@ export function App() {
                 items={items}
                 loading={loadingData}
                 onRerunMatch={(itemId) => void handleRerunMatch(itemId)}
+                onDeleteItem={(itemId) => void handleDeleteItem(itemId)}
               />
             </div>
           )}
@@ -285,16 +396,19 @@ export function App() {
                 recoveries={recoveries}
                 onRecoveryScheduled={(rec) => {
                   setRecoveries((prev) => [rec, ...prev]);
-                  setStatusBanner(
-                    `Safe pickup scheduled at ${rec.pickup_location}.`
-                  );
+                  setStatusBanner({
+                    tone: "success",
+                    text: `Safe pickup scheduled at ${rec.pickup_location}.`,
+                  });
                 }}
                 onRecoveryCompleted={(updated) => {
                   setRecoveries((prev) =>
                     prev.map((r) => (r.id === updated.id ? updated : r))
                   );
-                  setStatusBanner("Item marked as recovered!");
-                  void loadWorkspaceData();
+                  setStatusBanner({
+                    tone: "success",
+                    text: "Item marked as recovered!",
+                  });
                 }}
               />
             </div>

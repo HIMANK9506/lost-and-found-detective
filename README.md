@@ -17,8 +17,9 @@ AI-powered Lost & Found platform built for **PromptWars** that matches lost and 
   2. **Autonomous Matcher:** Scores visual/semantic overlap and spatiotemporal proximity between lost and found items.
   3. **Ownership Verifier Agent:** Generates 2–3 non-leading verification questions from private details and evaluates claimant answers.
   4. **Recovery Coordinator:** Streams live SSE notifications (`GET /api/v1/events`) and manages safe handoff codes (`open` → `matched` → `verifying` → `confirmed` → `recovered`).
-* **Persistence:** **Google Cloud Firestore** (`DB_BACKEND=firestore`) with zero-config **SQLite** fallback (`DB_BACKEND=sqlite`) for local development and tests.
-* **Deployment:** Multi-stage **Google Cloud Run** container serving FastAPI API + static React/Vite/TypeScript SPA.
+* **Persistence:** **Google Cloud Firestore** (`DB_BACKEND=firestore`, supports GCP ADC or `FIREBASE_SERVICE_ACCOUNT_JSON` for card-free Firebase Spark Plan) with zero-config **SQLite** fallback (`DB_BACKEND=sqlite`) for local development and tests.
+* **Security & Privacy:** Public listings redact private owner-verification clues and keep found-item photos hidden until ownership is confirmed; high-entropy single-use handoff codes are stored only as PBKDF2-SHA256 verifiers, delivered via a contact-verified private receipt, and protected with route-level rate limiting and failed-attempt throttling.
+* **Deployment:** Multi-stage **Google Cloud Run** container (`Dockerfile`) and **Vercel** (`vercel.json`).
 
 ## Local Development
 

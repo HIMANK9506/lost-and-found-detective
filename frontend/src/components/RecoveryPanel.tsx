@@ -11,11 +11,14 @@ import type {
   VerificationResult,
 } from "../types/api";
 
+interface VerifiedEntry {
+  match: MatchCandidate;
+  result: VerificationResult;
+  retrievedCode?: string;
+}
+
 interface RecoveryPanelProps {
-  confirmedVerifications: Array<{
-    match: MatchCandidate;
-    result: VerificationResult;
-  }>;
+  confirmedVerifications: VerifiedEntry[];
   recoveries: RecoveryRecord[];
   onRecoveryScheduled: (record: RecoveryRecord) => void;
   onRecoveryCompleted: (record: RecoveryRecord) => void;
@@ -63,6 +66,12 @@ export function RecoveryPanel({
         notes: notes.trim() || undefined,
       });
       onRecoveryScheduled(record);
+      if (chosen.retrievedCode) {
+        setHandoffInputs((prev) => ({
+          ...prev,
+          [record.id]: chosen.retrievedCode ?? "",
+        }));
+      }
       setNotes("");
     } catch (err) {
       setErrorMessage(
@@ -79,7 +88,7 @@ export function RecoveryPanel({
     setErrorMessage(null);
     const code = (handoffInputs[recoveryId] ?? "").trim();
     if (!code) {
-      setErrorMessage("Enter the handoff code to confirm item recovery.");
+      setErrorMessage("Enter the private handoff code to confirm item recovery.");
       return;
     }
     setBusy(true);
@@ -101,7 +110,7 @@ export function RecoveryPanel({
     <section className="card" aria-labelledby="recovery-heading">
       <h2 id="recovery-heading">Item Recovery &amp; Handoff</h2>
       <p className="field-hint">
-        Coordinate safe pickup once ownership is verified, then confirm handoff with the verification code.
+        Coordinate safe pickup once ownership is verified, then confirm handoff with the single-use private verification code.
       </p>
 
       {errorMessage && (
@@ -124,13 +133,13 @@ export function RecoveryPanel({
               value={selectedVerificationId}
               onChange={(e) => setSelectedVerificationId(e.target.value)}
             >
-              {confirmedVerifications.map(({ match, result }) => (
+              {confirmedVerifications.map(({ match, result, retrievedCode }) => (
                 <option
                   key={result.verification_id}
                   value={result.verification_id}
                 >
-                  {match.lost_item.title} ↔ {match.found_item.title} (Code:{" "}
-                  {result.handoff_code ?? "issued"})
+                  {match.lost_item.title} ↔ {match.found_item.title} (
+                  {retrievedCode ? "Code retrieved" : "Private code issued"})
                 </option>
               ))}
             </select>
@@ -168,7 +177,7 @@ export function RecoveryPanel({
               id="pickup-notes"
               className="input"
               type="text"
-              placeholder="e.g., Bring student ID and show handoff code."
+              placeholder="e.g., Bring student ID and confirm private handoff code."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
             />
@@ -202,7 +211,7 @@ export function RecoveryPanel({
                 </div>
                 <p className="field-hint">
                   Scheduled: {new Date(rec.pickup_time).toLocaleString()} • Code:{" "}
-                  <code>{rec.handoff_code}</code>
+                  <code>{rec.code_hint ?? "LF-************"}</code>
                 </p>
                 {rec.status !== "recovered" && (
                   <div className="subcard-header">
@@ -216,7 +225,7 @@ export function RecoveryPanel({
                       id={`handoff-${rec.id}`}
                       className="input"
                       type="text"
-                      placeholder="Enter handoff code"
+                      placeholder="Enter private handoff code"
                       value={handoffInputs[rec.id] ?? ""}
                       onChange={(e) =>
                         setHandoffInputs((prev) => ({

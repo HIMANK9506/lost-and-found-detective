@@ -1,0 +1,39 @@
+name: CI Quality & Security Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - run: cd backend && pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: cd frontend && npm ci && npm run typecheck && npm test && npm run build && npm audit --omit=dev
+
+  repo-size-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify repo tracked size under 10 MB
+        run: |
+          TOTAL_BYTES=$(git ls-files -z | xargs -0 stat -c%s | awk '{s+=$1} END {print s}')
+          echo "Tracked bytes: $TOTAL_BYTES"
+          test "$TOTAL_BYTES" -lt 10485760

@@ -159,16 +159,19 @@
 | Method | Path | Request | Response | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | — | `200`: `{ status, db_backend, gemini_configured, timestamp }` | Required for Cloud Run healthcheck |
-| `POST` | `/api/v1/items` | `multipart/form-data`: `report_type`, `title`, `description`, `location_text`, `event_timestamp`, `reporter_name`, `reporter_contact`, optional `latitude`, `longitude`, optional `image` (`.jpg`/`.png`/`.webp` ≤ 5 MB) | `201`: `{ item: ItemPublic, matches: MatchCandidate[], agent_trace: AgentStep[] }` | Runs Intake Agent + auto-runs Matcher Agent |
+| `POST` | `/api/v1/items` | `multipart/form-data`: `report_type`, `title`, `description`, `location_text`, `event_timestamp`, `reporter_name`, `reporter_contact`, optional `latitude`, `longitude`, optional `image` (`.jpg`/`.png`/`.webp` ≤ 4 MB) | `201`: `{ item: ItemPublic, matches: MatchCandidate[], agent_trace: AgentStep[] }` | Runs Intake Agent + auto-runs Matcher Agent; rate-limited |
 | `GET` | `/api/v1/items` | Query: `report_type?`, `status?`, `q?` | `200`: `{ items: ItemPublic[], total: number }` | Ordered newest first |
 | `GET` | `/api/v1/items/{item_id}` | — | `200`: `{ item: ItemPublic, matches: MatchCandidate[] }` | `404` if missing |
-| `GET` | `/api/v1/items/{item_id}/image` | — | `200` image bytes (`image/jpeg\|png\|webp`) | `404` if no image |
-| `POST` | `/api/v1/items/{item_id}/match` | — | `200`: `{ item_id, matches: MatchCandidate[], agent_trace: AgentStep[] }` | Re-runs Matcher Agent |
+| `DELETE` | `/api/v1/items/{item_id}` | — | `200`: `{ deleted: true, item_id, removed_matches }` | Deletes report, image, and open matches |
+| `GET` | `/api/v1/items/{item_id}/image` | — | `200` image bytes (`image/jpeg\|png\|webp`) | `404` if missing or unverified found item |
+| `POST` | `/api/v1/items/{item_id}/match` | — | `200`: `{ item_id, matches: MatchCandidate[], agent_trace: AgentStep[] }` | Re-runs Matcher Agent; rate-limited |
 | `GET` | `/api/v1/matches` | Query: `item_id?`, `min_confidence?` | `200`: `{ matches: MatchCandidate[] }` | Ordered confidence desc |
+| `POST` | `/api/v1/matches/{match_id}/dismiss` | JSON: `{ reason? }` | `200`: `MatchCandidate` | Marks match `dismissed` |
 | `POST` | `/api/v1/verifications/start` | JSON: `{ match_id, claimant_name, claimant_contact }` | `201`: `VerificationSessionPublic` | Generates 2–3 non-leading Qs |
-| `POST` | `/api/v1/verifications/{verification_id}/submit` | JSON: `{ answers: [{ question_id, answer }] }` | `200`: `VerificationResult` | Evaluates ownership via Gemini |
-| `POST` | `/api/v1/recoveries` | JSON: `{ match_id, verification_id, pickup_location, pickup_time, notes? }` | `201`: `RecoveryRecord` | Requires `confirmed` verification |
-| `POST` | `/api/v1/recoveries/{recovery_id}/complete` | JSON: `{ handoff_code }` | `200`: `RecoveryRecord` | Marks match & items `recovered` |
+| `POST` | `/api/v1/verifications/{verification_id}/submit` | JSON: `{ answers: [{ question_id, answer }] }` | `200`: `VerificationResult` (`handoff_code: null`) | Evaluates ownership via Gemini; stores only salted verifier |
+| `POST` | `/api/v1/verifications/{verification_id}/deliver-code` | JSON: `{ claimant_contact }` | `200`: `{ verification_id, handoff_code, warning }` | Single-use controlled delivery gated by claimant contact |
+| `POST` | `/api/v1/recoveries` | JSON: `{ match_id, verification_id, pickup_location, pickup_time, notes? }` | `201`: `RecoveryRecord` (`handoff_code: null`) | Requires `confirmed` verification |
+| `POST` | `/api/v1/recoveries/{recovery_id}/complete` | JSON: `{ handoff_code }` | `200`: `RecoveryRecord` | Throttled after failed attempts; single-use invalidation |
 | `GET` | `/api/v1/notifications` | — | `200`: `{ notifications: NotificationEvent[] }` | Recent notifications |
 | `GET` | `/api/v1/events` | — | `text/event-stream` (`NotificationEvent` JSON in `data:`) | Real-time SSE notifications |
 

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ItemsCatalog } from "../components/ItemsCatalog";
+import { MatchesBoard } from "../components/MatchesBoard";
 import { NotificationsFeed } from "../components/NotificationsFeed";
 import { RecoveryPanel } from "../components/RecoveryPanel";
 import type {
@@ -39,6 +40,7 @@ const foundItem: ItemPublic = {
   ...lostItem,
   id: "itm_f1",
   report_type: "found",
+  status: "open",
   title: "Found Laptop near Auditorium",
   reporter_name: "Meera",
 };
@@ -53,7 +55,7 @@ const match: MatchCandidate = {
   visual_score: 95,
   spatiotemporal_score: 92,
   match_reasons: ["Brand and rocket sticker match"],
-  status: "confirmed",
+  status: "matched",
   created_at: "2026-12-10T08:10:00Z",
 };
 
@@ -63,25 +65,28 @@ const verification: VerificationResult = {
   status: "confirmed",
   score: 96,
   reasoning: "Confirmed sticker and serial hint.",
-  handoff_code: "LF-7711",
+  handoff_code: null,
+  code_delivery_channel: "private_claim_receipt",
   evaluated_at: "2026-12-10T08:15:00Z",
 };
 
-describe("Catalog, Recovery, and Notifications components", () => {
+describe("Catalog, Matches, Recovery, and Notifications components", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
   });
 
-  it("filters items in catalog by search query and type", async () => {
+  it("filters items, triggers match scan, and deletes a report", async () => {
     const user = userEvent.setup();
     const onRerunMatch = vi.fn();
+    const onDeleteItem = vi.fn();
 
     render(
       <ItemsCatalog
         items={[lostItem, foundItem]}
         loading={false}
         onRerunMatch={onRerunMatch}
+        onDeleteItem={onDeleteItem}
       />
     );
 
@@ -90,13 +95,41 @@ describe("Catalog, Recovery, and Notifications components", () => {
       "found"
     );
     expect(screen.getByText("Found Laptop near Auditorium")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Photo private until ownership verified/i)
+    ).toBeInTheDocument();
     expect(screen.queryByText("Silver MacBook Pro 14")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Run AI Match Scan/i }));
     expect(onRerunMatch).toHaveBeenCalledWith("itm_f1");
+
+    await user.click(screen.getByRole("button", { name: /Delete Report/i }));
+    expect(onDeleteItem).toHaveBeenCalledWith("itm_f1");
   });
 
-  it("schedules and completes recovery handoff", async () => {
+  it("allows dismissing a match candidate during manual review", async () => {
+    const user = userEvent.setup();
+    const onDismissMatch = vi.fn();
+
+    render(
+      <MatchesBoard
+        matches={[match]}
+        loading={false}
+        onRefreshMatches={vi.fn()}
+        onStartVerification={vi.fn()}
+        onDismissMatch={onDismissMatch}
+      />
+    );
+
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "94"
+    );
+    await user.click(screen.getByRole("button", { name: /Not a Match/i }));
+    expect(onDismissMatch).toHaveBeenCalledWith("mch_9");
+  });
+
+  it("schedules and completes recovery handoff with retrieved code", async () => {
     const user = userEvent.setup();
     const scheduled: RecoveryRecord = {
       id: "rec_1",
@@ -105,7 +138,8 @@ describe("Catalog, Recovery, and Notifications components", () => {
       status: "scheduled",
       pickup_location: "NIAT KKH Security Desk, Ground Floor",
       pickup_time: "2026-12-10T10:30:00Z",
-      handoff_code: "LF-7711",
+      handoff_code: null,
+      code_hint: "LF-************",
       notes: "Bring ID",
       updated_at: "2026-12-10T08:20:00Z",
     };
@@ -134,7 +168,9 @@ describe("Catalog, Recovery, and Notifications components", () => {
 
     const { rerender } = render(
       <RecoveryPanel
-        confirmedVerifications={[{ match, result: verification }]}
+        confirmedVerifications={[
+          { match, result: verification, retrievedCode: "LF-77118899AABB" },
+        ]}
         recoveries={[]}
         onRecoveryScheduled={onScheduled}
         onRecoveryCompleted={onCompleted}
@@ -148,17 +184,22 @@ describe("Catalog, Recovery, and Notifications components", () => {
 
     rerender(
       <RecoveryPanel
-        confirmedVerifications={[{ match, result: verification }]}
+        confirmedVerifications={[
+          { match, result: verification, retrievedCode: "LF-77118899AABB" },
+        ]}
         recoveries={[scheduled]}
         onRecoveryScheduled={onScheduled}
         onRecoveryCompleted={onCompleted}
       />
     );
 
-    await user.type(
-      screen.getByLabelText(/Enter handoff code for recovery rec_1/i),
-      "LF-7711"
+    const input = screen.getByLabelText(
+      /Enter handoff code for recovery rec_1/i
     );
+    if ((input as HTMLInputElement).value !== "LF-77118899AABB") {
+      await user.clear(input);
+      await user.type(input, "LF-77118899AABB");
+    }
     await user.click(screen.getByRole("button", { name: /Mark Recovered/i }));
     await waitFor(() => expect(onCompleted).toHaveBeenCalledWith(completed));
   });

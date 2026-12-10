@@ -1,4 +1,4 @@
-import { ShieldCheck, RefreshCw } from "lucide-react";
+import { ShieldCheck, RefreshCw, XCircle } from "lucide-react";
 import type { MatchCandidate } from "../types/api";
 
 interface MatchesBoardProps {
@@ -6,6 +6,7 @@ interface MatchesBoardProps {
   loading: boolean;
   onRefreshMatches: () => void;
   onStartVerification: (match: MatchCandidate) => void;
+  onDismissMatch: (matchId: string) => void;
 }
 
 function confidencePillClass(confidence: number): string {
@@ -19,6 +20,7 @@ export function MatchesBoard({
   loading,
   onRefreshMatches,
   onStartVerification,
+  onDismissMatch,
 }: MatchesBoardProps) {
   return (
     <section className="card" aria-labelledby="matches-heading">
@@ -57,6 +59,20 @@ export function MatchesBoard({
                 </span>
               </div>
 
+              <div
+                className="confidence-bar"
+                role="progressbar"
+                aria-label={`Match confidence ${match.confidence} percent`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={match.confidence}
+              >
+                <div
+                  className="confidence-fill"
+                  style={{ width: `${match.confidence}%` }}
+                />
+              </div>
+
               <div className="tag-row" aria-label="Match score breakdown">
                 <span className="tag">Visual: {match.visual_score}%</span>
                 <span className="tag">
@@ -77,16 +93,28 @@ export function MatchesBoard({
                   {match.found_item.location_text}
                 </span>
 
-                {match.status !== "confirmed" && match.status !== "recovered" && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => onStartVerification(match)}
-                  >
-                    <ShieldCheck size={16} aria-hidden="true" />
-                    Verify Ownership
-                  </button>
-                )}
+                {match.status !== "confirmed" &&
+                  match.status !== "recovered" &&
+                  match.status !== "dismissed" && (
+                    <div className="action-row">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => onDismissMatch(match.id)}
+                      >
+                        <XCircle size={16} aria-hidden="true" />
+                        Not a Match
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => onStartVerification(match)}
+                      >
+                        <ShieldCheck size={16} aria-hidden="true" />
+                        Verify Ownership
+                      </button>
+                    </div>
+                  )}
               </div>
             </li>
           ))}

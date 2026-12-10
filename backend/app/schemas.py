@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ReportType = Literal["lost", "found"]
 ItemStatus = Literal["open", "matched", "verifying", "confirmed", "recovered"]
+MatchStatus = Literal["open", "matched", "verifying", "confirmed", "recovered", "dismissed"]
 VerificationStatus = Literal["pending_answers", "confirmed", "needs_review", "rejected"]
 RecoveryStatus = Literal["scheduled", "recovered"]
 
@@ -48,7 +49,7 @@ class MatchCandidate(BaseModel):
     visual_score: int = Field(ge=0, le=100)
     spatiotemporal_score: int = Field(ge=0, le=100)
     match_reasons: list[str]
-    status: ItemStatus
+    status: MatchStatus
     created_at: datetime
 
 
@@ -91,6 +92,17 @@ class VerificationSubmit(BaseModel):
     answers: list[Answer] = Field(min_length=1, max_length=5)
 
 
+class DeliverCodeRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    claimant_contact: str = Field(min_length=3, max_length=200)
+
+
+class DeliverCodeResponse(BaseModel):
+    verification_id: str
+    handoff_code: str
+    warning: str
+
+
 class VerificationResult(BaseModel):
     verification_id: str
     match_id: str
@@ -98,7 +110,13 @@ class VerificationResult(BaseModel):
     score: int = Field(ge=0, le=100)
     reasoning: str
     handoff_code: str | None = None
+    code_delivery_channel: str | None = None
     evaluated_at: datetime
+
+
+class MatchDismissRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    reason: str | None = Field(default=None, max_length=240)
 
 
 class RecoveryCreate(BaseModel):
@@ -112,7 +130,7 @@ class RecoveryCreate(BaseModel):
 
 class RecoveryComplete(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    handoff_code: str = Field(min_length=4, max_length=20)
+    handoff_code: str = Field(min_length=4, max_length=40)
 
 
 class RecoveryRecord(BaseModel):
@@ -122,7 +140,8 @@ class RecoveryRecord(BaseModel):
     status: RecoveryStatus
     pickup_location: str
     pickup_time: datetime
-    handoff_code: str
+    handoff_code: str | None = None
+    code_hint: str | None = None
     notes: str | None = None
     updated_at: datetime
 
@@ -144,6 +163,7 @@ class ErrorDetail(BaseModel):
 class ItemRecord(BaseModel):
     """Internal record. Never return this model directly; it includes private data."""
     public: ItemPublic
+    raw_description: str = ""
     reporter_contact: str
     private_extraction: PrivateExtraction
     image_b64: str | None = None

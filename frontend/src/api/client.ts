@@ -1,6 +1,7 @@
 import type {
   ApiErrorPayload,
   CreateItemResponse,
+  DeliverCodeResponse,
   HealthResponse,
   ItemPublic,
   ItemStatus,
@@ -102,6 +103,21 @@ export async function listItems(params?: {
   return parseResponse<{ items: ItemPublic[]; total: number }>(res);
 }
 
+export async function deleteItem(itemId: string): Promise<{
+  deleted: boolean;
+  item_id: string;
+  removed_matches: number;
+}> {
+  const res = await fetch(`/api/v1/items/${encodeURIComponent(itemId)}`, {
+    method: "DELETE",
+  });
+  return parseResponse<{
+    deleted: boolean;
+    item_id: string;
+    removed_matches: number;
+  }>(res);
+}
+
 export async function listMatches(params?: {
   item_id?: string;
   min_confidence?: number;
@@ -124,6 +140,21 @@ export async function rerunMatch(itemId: string): Promise<{
     method: "POST",
   });
   return parseResponse<{ item_id: string; matches: MatchCandidate[] }>(res);
+}
+
+export async function dismissMatch(
+  matchId: string,
+  reason?: string
+): Promise<MatchCandidate> {
+  const res = await fetch(
+    `/api/v1/matches/${encodeURIComponent(matchId)}/dismiss`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(reason ? { reason } : {}),
+    }
+  );
+  return parseResponse<MatchCandidate>(res);
 }
 
 export async function startVerification(payload: {
@@ -152,6 +183,21 @@ export async function submitVerification(
     }
   );
   return parseResponse<VerificationResult>(res);
+}
+
+export async function deliverHandoffCode(
+  verificationId: string,
+  claimantContact: string
+): Promise<DeliverCodeResponse> {
+  const res = await fetch(
+    `/api/v1/verifications/${encodeURIComponent(verificationId)}/deliver-code`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ claimant_contact: claimantContact.trim() }),
+    }
+  );
+  return parseResponse<DeliverCodeResponse>(res);
 }
 
 export async function scheduleRecovery(payload: {

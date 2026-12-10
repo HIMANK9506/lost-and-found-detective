@@ -11,6 +11,7 @@ class Repository(Protocol):
     def get(self, collection: str, key: str) -> dict[str, Any] | None: ...
     def put(self, collection: str, key: str, value: dict[str, Any]) -> None: ...
     def list(self, collection: str) -> list[dict[str, Any]]: ...
+    def delete(self, collection: str, key: str) -> bool: ...
 
 
 class SQLiteRepository:
@@ -41,11 +42,25 @@ class SQLiteRepository:
             rows = db.execute("SELECT payload FROM records WHERE collection=? ORDER BY rowid DESC LIMIT 1000", (collection,)).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 
+    def delete(self, collection: str, key: str) -> bool:
+        with self._connect() as db:
+            cursor = db.execute("DELETE FROM records WHERE collection=? AND record_id=?", (collection, key))
+        return cursor.rowcount > 0
+
 
 class FirestoreRepository:
     def __init__(self, project: str | None = None):
         from google.cloud import firestore
-        self.client = firestore.Client(project=project or None)
+
+        if settings.firebase_service_account_json.strip():
+            from google.oauth2 import service_account
+
+            info = json.loads(settings.firebase_service_account_json)
+            creds = service_account.Credentials.from_service_account_info(info)
+            resolved_project = project or info.get("project_id") or None
+            self.client = firestore.Client(project=resolved_project, credentials=creds)
+        else:
+            self.client = firestore.Client(project=project or None)
 
     def get(self, collection: str, key: str) -> dict[str, Any] | None:
         snapshot = self.client.collection(collection).document(key).get()
@@ -56,6 +71,12 @@ class FirestoreRepository:
 
     def list(self, collection: str) -> list[dict[str, Any]]:
         return [snapshot.to_dict() for snapshot in self.client.collection(collection).limit(1000).stream()]
+
+    def delete(self, collection: str, key: str) -> bool:
+        doc_ref = self.client.collection(collection).document(key)
+        exists = doc_ref.get().exists
+        doc_ref.delete()
+        return exists
 
 
 def create_repository() -> Repository:
