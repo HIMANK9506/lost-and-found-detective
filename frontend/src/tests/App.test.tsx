@@ -160,11 +160,33 @@ describe("The Lost & Found Detective UI", () => {
   it("renders accessible workspace with zero axe-core WCAG violations", async () => {
     const { container } = render(<App />);
     await waitFor(() =>
-      expect(screen.getByText(/Gemini Connected/i)).toBeInTheDocument()
+      expect(screen.getAllByText(/Gemini Connected/i).length).toBeGreaterThan(0)
     );
 
     const axeResults = await axe.run(container);
     expect(axeResults.violations).toEqual([]);
+  });
+
+  it("toggles light and dark theme and filters directory from hero category pill", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const themeBtn = screen.getByRole("button", {
+      name: /Switch to dark mode/i,
+    });
+    await user.click(themeBtn);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+    await user.click(
+      screen.getByRole("button", { name: /Switch to light mode/i })
+    );
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: /^electronics$/i }));
+    await waitFor(() =>
+      expect(screen.getByText(/Lost & Found Directory/i)).toBeInTheDocument()
+    );
+    expect(screen.getByText("Found Wireless Headphones")).toBeInTheDocument();
   });
 
   it("supports roving tabIndex and moves focus on ArrowRight/ArrowLeft/Home/End", async () => {

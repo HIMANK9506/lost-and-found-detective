@@ -1,12 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
 } from "react";
 import {
-  SearchCheck,
   PlusCircle,
   GitCompare,
   PackageSearch,
@@ -22,6 +22,9 @@ import {
   rerunMatch,
   subscribeEvents,
 } from "./api/client";
+import { Footer } from "./components/layout/Footer";
+import { Header, type WorkspaceTab } from "./components/layout/Header";
+import { HeroSection } from "./components/layout/HeroSection";
 import { IntakeForm } from "./components/IntakeForm";
 import { ItemsCatalog } from "./components/ItemsCatalog";
 import { MatchesBoard } from "./components/MatchesBoard";
@@ -39,8 +42,6 @@ import type {
   VerificationResult,
 } from "./types/api";
 
-type WorkspaceTab = "report" | "matches" | "catalog" | "recovery";
-
 const TABS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: "report", label: "Report Item" },
   { id: "matches", label: "Matches" },
@@ -50,6 +51,14 @@ const TABS: Array<{ id: WorkspaceTab; label: string }> = [
 
 export function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("report");
+  const [selectedCategory, setSelectedCategory] = useState("all");
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("lf_theme") === "dark";
+    } catch {
+      return false;
+    }
+  });
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [items, setItems] = useState<ItemPublic[]>([]);
@@ -73,6 +82,25 @@ export function App() {
     }>
   >([]);
   const [recoveries, setRecoveries] = useState<RecoveryRecord[]>([]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", darkMode);
+    try {
+      localStorage.setItem("lf_theme", darkMode ? "dark" : "light");
+    } catch {
+      // Storage unavailable
+    }
+  }, [darkMode]);
+
+  const categories = useMemo(() => {
+    const found = new Set<string>(["electronics", "bag", "keys", "documents"]);
+    items.forEach((item) => {
+      if (item.extracted_attributes.category) {
+        found.add(item.extracted_attributes.category);
+      }
+    });
+    return ["all", ...Array.from(found).slice(0, 6)];
+  }, [items]);
 
   const loadWorkspaceData = useCallback(async () => {
     setLoadingData(true);
@@ -260,167 +288,185 @@ export function App() {
   function renderTabIcon(id: WorkspaceTab) {
     switch (id) {
       case "report":
-        return <PlusCircle size={16} aria-hidden="true" />;
+        return <PlusCircle size={15} aria-hidden="true" />;
       case "matches":
-        return <GitCompare size={16} aria-hidden="true" />;
+        return <GitCompare size={15} aria-hidden="true" />;
       case "catalog":
-        return <PackageSearch size={16} aria-hidden="true" />;
+        return <PackageSearch size={15} aria-hidden="true" />;
       case "recovery":
-        return <ShieldCheck size={16} aria-hidden="true" />;
+        return <ShieldCheck size={15} aria-hidden="true" />;
     }
   }
 
   return (
-    <div className="app-shell">
+    <div>
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
 
-      <header className="app-header">
-        <div>
-          <h1 className="brand-title">
-            <SearchCheck size={28} aria-hidden="true" />
-            The Lost &amp; Found Detective
-          </h1>
-          <p className="brand-subtitle">
-            Multimodal AI matching, non-leading ownership verification, and safe recovery workflow.
-          </p>
+      <Header
+        activeTab={activeTab}
+        matchCount={matches.length}
+        darkMode={darkMode}
+        onSelectTab={setActiveTab}
+        onToggleTheme={() => setDarkMode((prev) => !prev)}
+      />
+
+      <HeroSection
+        health={health}
+        itemCount={items.length}
+        matchCount={matches.length}
+        selectedCategory={selectedCategory}
+        categories={categories}
+        onSelectCategory={setSelectedCategory}
+        onNavigateTab={setActiveTab}
+      />
+
+      <div className="container workspace-wrap">
+        <div className="workspace-topbar">
+          <nav aria-label="Workspace views" className="tab-nav" role="tablist">
+            {TABS.map((tab, idx) => (
+              <button
+                key={tab.id}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                id={`tab-${tab.id}`}
+                type="button"
+                role="tab"
+                tabIndex={activeTab === tab.id ? 0 : -1}
+                className="tab-button"
+                aria-selected={activeTab === tab.id}
+                aria-controls={`panel-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+              >
+                {renderTabIcon(tab.id)}
+                {tab.label}
+                {tab.id === "matches" && matches.length > 0
+                  ? ` (${matches.length})`
+                  : ""}
+              </button>
+            ))}
+          </nav>
+
+          <div className="status-pills" aria-label="System status">
+            <span
+              className={
+                health?.gemini_configured
+                  ? "pill pill-success"
+                  : "pill pill-warning"
+              }
+            >
+              {health?.gemini_configured
+                ? "Gemini Connected"
+                : "Gemini Key Pending"}
+            </span>
+            <span className="pill">
+              Store: {health?.db_backend ?? "connecting"}
+            </span>
+            <span className="pill">Matches: {matches.length}</span>
+          </div>
         </div>
 
-        <div className="status-pills" aria-label="System status">
-          <span
+        {statusBanner && (
+          <div
             className={
-              health?.gemini_configured ? "pill pill-success" : "pill pill-warning"
+              statusBanner.tone === "warning"
+                ? "alert alert-warning"
+                : "alert alert-success"
             }
+            role="status"
+            aria-live="polite"
           >
-            {health?.gemini_configured ? "Gemini Connected" : "Gemini Key Pending"}
-          </span>
-          <span className="pill">
-            Store: {health?.db_backend ?? "connecting"}
-          </span>
-          <span className="pill">Matches: {matches.length}</span>
+            {statusBanner.text}
+          </div>
+        )}
+
+        <div className="layout-grid">
+          <main id="main-content" tabIndex={-1}>
+            {activeTab === "report" && (
+              <div
+                id="panel-report"
+                role="tabpanel"
+                aria-labelledby="tab-report"
+              >
+                <IntakeForm onItemCreated={handleItemCreated} />
+              </div>
+            )}
+
+            {activeTab === "matches" && (
+              <div
+                id="panel-matches"
+                role="tabpanel"
+                aria-labelledby="tab-matches"
+              >
+                <MatchesBoard
+                  matches={matches}
+                  loading={loadingData}
+                  onRefreshMatches={() => void loadWorkspaceData()}
+                  onStartVerification={(match) => setVerifyingMatch(match)}
+                  onDismissMatch={(matchId) => void handleDismissMatch(matchId)}
+                />
+              </div>
+            )}
+
+            {activeTab === "catalog" && (
+              <div
+                id="panel-catalog"
+                role="tabpanel"
+                aria-labelledby="tab-catalog"
+              >
+                <ItemsCatalog
+                  items={items}
+                  loading={loadingData}
+                  selectedCategory={selectedCategory}
+                  onCategoryChange={setSelectedCategory}
+                  onRerunMatch={(itemId) => void handleRerunMatch(itemId)}
+                  onDeleteItem={(itemId) => void handleDeleteItem(itemId)}
+                />
+              </div>
+            )}
+
+            {activeTab === "recovery" && (
+              <div
+                id="panel-recovery"
+                role="tabpanel"
+                aria-labelledby="tab-recovery"
+              >
+                <RecoveryPanel
+                  confirmedVerifications={confirmedVerifications}
+                  recoveries={recoveries}
+                  onRecoveryScheduled={(rec) => {
+                    setRecoveries((prev) => [rec, ...prev]);
+                    setStatusBanner({
+                      tone: "success",
+                      text: `Safe pickup scheduled at ${rec.pickup_location}.`,
+                    });
+                  }}
+                  onRecoveryCompleted={(updated) => {
+                    setRecoveries((prev) =>
+                      prev.map((r) => (r.id === updated.id ? updated : r))
+                    );
+                    setStatusBanner({
+                      tone: "success",
+                      text: "Item marked as recovered!",
+                    });
+                  }}
+                />
+              </div>
+            )}
+          </main>
+
+          <NotificationsFeed
+            notifications={notifications}
+            agentTrace={agentTrace}
+            sseConnected={sseConnected}
+          />
         </div>
-      </header>
-
-      <nav aria-label="Workspace views" className="tab-nav" role="tablist">
-        {TABS.map((tab, idx) => (
-          <button
-            key={tab.id}
-            ref={(el) => {
-              tabRefs.current[idx] = el;
-            }}
-            id={`tab-${tab.id}`}
-            type="button"
-            role="tab"
-            tabIndex={activeTab === tab.id ? 0 : -1}
-            className="tab-button"
-            aria-selected={activeTab === tab.id}
-            aria-controls={`panel-${tab.id}`}
-            onClick={() => setActiveTab(tab.id)}
-            onKeyDown={(e) => handleTabKeyDown(e, idx)}
-          >
-            {renderTabIcon(tab.id)}
-            {tab.label}
-            {tab.id === "matches" && matches.length > 0
-              ? ` (${matches.length})`
-              : ""}
-          </button>
-        ))}
-      </nav>
-
-      {statusBanner && (
-        <div
-          className={
-            statusBanner.tone === "warning"
-              ? "alert alert-warning"
-              : "alert alert-success"
-          }
-          role="status"
-          aria-live="polite"
-        >
-          {statusBanner.text}
-        </div>
-      )}
-
-      <div className="layout-grid">
-        <main id="main-content" tabIndex={-1}>
-          {activeTab === "report" && (
-            <div
-              id="panel-report"
-              role="tabpanel"
-              aria-labelledby="tab-report"
-            >
-              <IntakeForm onItemCreated={handleItemCreated} />
-            </div>
-          )}
-
-          {activeTab === "matches" && (
-            <div
-              id="panel-matches"
-              role="tabpanel"
-              aria-labelledby="tab-matches"
-            >
-              <MatchesBoard
-                matches={matches}
-                loading={loadingData}
-                onRefreshMatches={() => void loadWorkspaceData()}
-                onStartVerification={(match) => setVerifyingMatch(match)}
-                onDismissMatch={(matchId) => void handleDismissMatch(matchId)}
-              />
-            </div>
-          )}
-
-          {activeTab === "catalog" && (
-            <div
-              id="panel-catalog"
-              role="tabpanel"
-              aria-labelledby="tab-catalog"
-            >
-              <ItemsCatalog
-                items={items}
-                loading={loadingData}
-                onRerunMatch={(itemId) => void handleRerunMatch(itemId)}
-                onDeleteItem={(itemId) => void handleDeleteItem(itemId)}
-              />
-            </div>
-          )}
-
-          {activeTab === "recovery" && (
-            <div
-              id="panel-recovery"
-              role="tabpanel"
-              aria-labelledby="tab-recovery"
-            >
-              <RecoveryPanel
-                confirmedVerifications={confirmedVerifications}
-                recoveries={recoveries}
-                onRecoveryScheduled={(rec) => {
-                  setRecoveries((prev) => [rec, ...prev]);
-                  setStatusBanner({
-                    tone: "success",
-                    text: `Safe pickup scheduled at ${rec.pickup_location}.`,
-                  });
-                }}
-                onRecoveryCompleted={(updated) => {
-                  setRecoveries((prev) =>
-                    prev.map((r) => (r.id === updated.id ? updated : r))
-                  );
-                  setStatusBanner({
-                    tone: "success",
-                    text: "Item marked as recovered!",
-                  });
-                }}
-              />
-            </div>
-          )}
-        </main>
-
-        <NotificationsFeed
-          notifications={notifications}
-          agentTrace={agentTrace}
-          sseConnected={sseConnected}
-        />
       </div>
+
+      <Footer onSelectTab={setActiveTab} />
 
       {verifyingMatch && (
         <VerificationModal
