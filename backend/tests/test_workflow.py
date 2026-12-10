@@ -160,3 +160,27 @@ def test_gemini_agents_falls_back_to_secondary_model():
     extracted = agent.extract("Sony Headphones", "Black headphones", None)
     assert len(attempted_models) == 2
     assert extracted.brand == "Sony"
+
+
+def test_create_repository_falls_back_on_readonly_oserror(monkeypatch):
+    from app import repository as repo_mod
+
+    attempted = []
+    real_sqlite = repo_mod.SQLiteRepository
+
+    def fake_sqlite(path: str):
+        attempted.append(path)
+        if path == "./data/lost_found.db":
+            raise OSError("Read-only file system")
+        return real_sqlite(":memory:")
+
+    monkeypatch.setattr(repo_mod, "SQLiteRepository", fake_sqlite)
+    monkeypatch.setattr(repo_mod.settings, "db_backend", "sqlite")
+    monkeypatch.setattr(repo_mod.settings, "sqlite_path", "./data/lost_found.db")
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+
+    created = repo_mod.create_repository()
+    assert attempted[0] == "./data/lost_found.db"
+    assert attempted[1] == "/tmp/lost_found.db"
+    assert created is not None

@@ -64,9 +64,15 @@ def create_repository() -> Repository:
         return FirestoreRepository(settings.google_cloud_project)
     if backend == "sqlite":
         sqlite_path = settings.sqlite_path
-        if os.getenv("VERCEL") and sqlite_path.startswith("./"):
+        if (os.getenv("VERCEL") or os.getenv("VERCEL_ENV")) and sqlite_path.startswith("./"):
             sqlite_path = "/tmp/lost_found.db"
-        return SQLiteRepository(sqlite_path)
+        try:
+            return SQLiteRepository(sqlite_path)
+        except OSError:
+            try:
+                return SQLiteRepository("/tmp/lost_found.db")
+            except OSError:
+                return SQLiteRepository(":memory:")
     raise ValueError("DB_BACKEND must be either 'sqlite' or 'firestore'.")
 
 
