@@ -138,3 +138,25 @@ def test_gemini_agents_uses_models_generate_content():
     assert extracted.hidden_details == ["sticker inside earcup"]
     assert len(calls) == 1
     assert len(calls[0]["contents"]) == 2
+
+
+def test_gemini_agents_falls_back_to_secondary_model():
+    from types import SimpleNamespace
+    from app.agents import GeminiAgents
+
+    attempted_models = []
+
+    class FlakyModels:
+        def generate_content(self, **kwargs):
+            attempted_models.append(kwargs["model"])
+            if len(attempted_models) == 1:
+                raise RuntimeError("503 UNAVAILABLE")
+            return SimpleNamespace(
+                text='{"category":"electronics","color_palette":["black"],"brand":"Sony","distinguishing_marks":[],"ocr_text":[],"normalized_summary":"Black Sony headphones","hidden_details":["serial tag"]}'
+            )
+
+    agent = GeminiAgents()
+    agent.client = SimpleNamespace(models=FlakyModels())
+    extracted = agent.extract("Sony Headphones", "Black headphones", None)
+    assert len(attempted_models) == 2
+    assert extracted.brand == "Sony"

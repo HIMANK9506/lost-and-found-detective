@@ -35,9 +35,12 @@ class GeminiAgents:
         if settings.gemini_api_key:
             try:
                 from google import genai
-                self.client = genai.Client(api_key=settings.gemini_api_key)
-            except Exception:
-                logger.warning("Gemini client initialization failed; offline fallbacks will be used")
+                kwargs: dict[str, Any] = {"api_key": settings.gemini_api_key}
+                if settings.gemini_use_vertexai:
+                    kwargs["vertexai"] = True
+                self.client = genai.Client(**kwargs)
+            except Exception as exc:
+                logger.warning("Gemini client initialization failed (%s); offline fallbacks will be used", type(exc).__name__)
 
     @property
     def ready(self) -> bool:
@@ -46,25 +49,27 @@ class GeminiAgents:
     def _json(self, prompt: str, model: type[BaseModel], image: tuple[bytes, str] | None = None) -> BaseModel | None:
         if not self.client:
             return None
-        try:
-            from google.genai import types
+        from google.genai import types
 
-            contents: list[Any] = [prompt]
-            if image:
-                contents.append(types.Part.from_bytes(data=image[0], mime_type=image[1]))
-            response = self.client.models.generate_content(
-                model=settings.gemini_model,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=model,
-                ),
-            )
-            return model.model_validate_json(response.text or "{}")
-        except Exception:
-            # The deterministic path keeps the app usable during model/API outages.
-            logger.warning("Gemini request failed; using deterministic fallback")
-            return None
+        contents: list[Any] = [prompt]
+        if image:
+            contents.append(types.Part.from_bytes(data=image[0], mime_type=image[1]))
+        config = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=model,
+        )
+        for model_name in settings.model_candidates:
+            try:
+                response = self.client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+                return model.model_validate_json(response.text or "{}")
+            except Exception as exc:
+                logger.warning("Gemini request failed for %s (%s): %s", model_name, type(exc).__name__, exc)
+        # The deterministic path keeps the app usable during full model/API outages.
+        return None
 
     def extract(self, title: str, description: str, image: tuple[bytes, str] | None) -> PrivateExtraction:
         prompt = (

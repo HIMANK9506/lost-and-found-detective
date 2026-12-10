@@ -5,7 +5,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_fallback_models: str = "gemini-flash-latest,gemini-3.1-flash-lite,gemini-2.5-flash-lite"
+    gemini_use_vertexai: bool = False
     db_backend: str = "sqlite"
     sqlite_path: str = "./data/lost_found.db"
     google_cloud_project: str = ""
@@ -16,6 +18,11 @@ class Settings(BaseSettings):
     @property
     def origins(self) -> list[str]:
         return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
+
+    @property
+    def model_candidates(self) -> list[str]:
+        candidates = [self.gemini_model.strip(), *(m.strip() for m in self.gemini_fallback_models.split(","))]
+        return list(dict.fromkeys(model for model in candidates if model))
 
 
 @lru_cache
