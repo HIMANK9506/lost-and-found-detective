@@ -3,7 +3,7 @@
 AI-powered Lost & Found platform built for **PromptWars** that matches lost and found items using multimodal images, descriptions, timestamps, and locations, generates non-leading ownership verification questions, emits real-time SSE notifications, and coordinates safe item recovery.
 
 ## Architecture & Google Services
-* **AI Agents (`gemini-2.5-flash` with `gemini-flash-latest` / `gemini-3.1-flash-lite` fallbacks via `google-genai`):**
+* **AI Agents (`gemini-3.1-flash-lite` with `gemini-flash-latest` / `gemini-3-flash-preview` fallbacks via `google-genai`):**
   1. **Intake Agent:** Extracts structured item attributes and private `hidden_details` from photos + descriptions.
   2. **Autonomous Matcher:** Scores visual/semantic overlap and spatiotemporal proximity between lost and found items.
   3. **Ownership Verifier Agent:** Generates 2–3 non-leading verification questions from private details and evaluates claimant answers.

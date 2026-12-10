@@ -5,8 +5,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
-    gemini_fallback_models: str = "gemini-flash-latest,gemini-3.1-flash-lite,gemini-2.5-flash-lite"
+    gemini_model: str = "gemini-3.1-flash-lite"
+    gemini_fallback_models: str = "gemini-flash-latest,gemini-3-flash-preview,gemini-2.5-flash-lite"
     gemini_use_vertexai: bool = False
     db_backend: str = "sqlite"
     sqlite_path: str = "./data/lost_found.db"
