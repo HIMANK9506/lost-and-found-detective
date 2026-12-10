@@ -463,14 +463,17 @@ async def events():
         _subscribers[queue] = asyncio.get_running_loop()
 
     async def stream():
+        is_serverless = bool(os.getenv("VERCEL"))
         try:
             yield "retry: 5000\n\n"
             while True:
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=15)
+                    event = await asyncio.wait_for(queue.get(), timeout=4 if is_serverless else 15)
                     yield f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
                 except asyncio.TimeoutError:
                     yield ": keep-alive\n\n"
+                    if is_serverless:
+                        break
         finally:
             with _subscriber_lock:
                 _subscribers.pop(queue, None)
